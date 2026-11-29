@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The Worker's name becomes part of its URL: learn-mcp-step-01.<account>.workers.dev
+  "name": "learn-mcp-step-01",
+  "main": "src/index.ts",
+  // Dates from 2026-08-04 turn Node.js compatibility on by default, so no nodejs_compat flag.
+  "compatibility_date": "2026-11-28",
+  "observability": {
+    "enabled": true
+  }
+}

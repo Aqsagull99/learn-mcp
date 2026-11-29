@@ -1,0 +1,3 @@
+# Step 1 needs no secrets. From step 4 on, copy this file to .dev.vars
+# (which git ignores) and put real local values there, never here.
+EXAMPLE_SETTING=placeholder
