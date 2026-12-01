@@ -45,7 +45,7 @@ To inspect the local server, run `npx @modelcontextprotocol/inspector`, pick **S
 
 ## Connecting the clients
 
-- **claude.ai** (Settings → Connectors → Add custom connector): the first try failed with "Couldn't register with … sign-in service". The logs showed no sign-in requests, and removing and re-adding the connector fixed it. Screenshot: `claude.png`.
+- **claude.ai** (Settings → Connectors → Add custom connector): the first try failed with "Couldn't register with … sign-in service". Removing and re-adding the connector fixed it. I only started `wrangler tail` after the failure, so the logs don't show what caused it. Screenshot: `claude.png`.
 - **ChatGPT** (Free plan, chatgpt.com/plugins → Add custom MCP server): it failed with "Couldn't discover OAuth settings" until I set **Authentication** to **No authentication**. Screenshot: `chatgpt.png`.
 - When I asked Claude "What time is it in Karachi?", it answered from its own clock, and `wrangler tail` showed no request to my server. It used my `get_time` tool only when I named it. A tool should do something the model can't already do.
 
