@@ -1,6 +1,6 @@
-# Step 01 notes: Hello World MCP server
-
 **Live MCP URL:** https://learn-mcp-step-01.aqsagull.workers.dev/mcp
+
+# Step 01 notes: Hello World MCP server
 
 A minimal, stateless remote MCP server on Cloudflare Workers with two tools:
 
