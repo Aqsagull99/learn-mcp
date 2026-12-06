@@ -1,6 +1,6 @@
-# Step 02 notes: Designing good tools
-
 **Live MCP URL:** https://learn-mcp-step-02.aqsagull.workers.dev/mcp
+
+# Step 02 notes: Designing good tools
 
 The step 1 demo tools are replaced by four notes tools for Stockroom's sales reps. Notes are stored in Workers KV (binding `NOTES`), never in the Worker's memory.
 
@@ -49,3 +49,9 @@ Screenshots: `claude.png`, `claude-delete.png`, `chatgpt.png`, `chatgpt-list.png
 
 - Write the note design (fields, limits, enum) as a table and agree it with the client before writing code.
 - Turn off the other steps' connectors while testing, and select the plugin with `@` in ChatGPT, so I'm testing only this step's tools.
+
+## Reflection
+
+- **What I learned:** Every tool should have a clear name, description and input schema. A separate tool for each action works better, and annotations tell the host whether a tool is destructive or read-only.
+- **What was hard, and how I got past it:** At first, ChatGPT made its own reminder instead of calling `create_note`. When I selected the MCP plugin with `@`, it used the right tool. Claude also asked for confirmation before deleting, because of the destructive annotation.
+- **What I will learn next on my own:** I want to learn to design tool requirements and input schemas well before coding, and to test tools properly in different MCP clients.
