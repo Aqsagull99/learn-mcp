@@ -55,3 +55,9 @@ To inspect the local server, run `npx @modelcontextprotocol/inspector`, pick **S
 - Learn each part before moving on (what the Worker, Wrangler, the handler and each tool do), instead of letting everything get built at once and understanding it afterwards.
 - Trust the logs (`wrangler tail`) and the dashboard over what a tool prints or what a chat answer looks like. Both the wrong URL and the "unused" `get_time` were only clear from there.
 - Break a test on purpose early, so I know what a failing test looks like and can read Expected vs Received.
+
+## Reflection
+
+- **What I learned:** I learned how an MCP server is deployed on Cloudflare Workers and connects to AI clients such as Claude and ChatGPT. I also understood why it matters to build a new server instance for every request, so that several requests don't interfere with each other's data.
+- **What was hard, and how I got past it:** The hardest part was `workerd.exe` not running. After investigating, I found that the Visual C++ Redistributable was missing. I installed it, and the problem was solved. This taught me that not every error is a problem in the code: sometimes an environment dependency is missing.
+- **What I will learn next on my own:** I want to understand Cloudflare Workers' architecture, stateless server design and concurrent requests more deeply. I also want to learn how a server's performance, reliability and security are monitored and improved in production.
