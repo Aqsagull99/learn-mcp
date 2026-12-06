@@ -15,7 +15,7 @@ Checked on 5 December 2026, on Windows 10 in PowerShell.
 
 | Check | Passed? | What I read |
 | --- | --- | --- |
-| 1. Git and GitHub | ⏳ Final test pending: commit, tag and push this file in GitHub Desktop | |
+| 1. Git and GitHub | ✅ Yes | Nothing needed |
 | 2. The terminal | ✅ Yes | Nothing needed |
 | 3. Reading TypeScript | ✅ Yes | Nothing needed |
 | 4. HTTP, JSON and APIs | ✅ Yes | Nothing needed |
@@ -78,7 +78,12 @@ My answers:
 
 ### 1. Git and GitHub
 
-I committed, tagged and pushed steps 01 to 03 myself in GitHub Desktop (`step-01-done`, `step-02-done` and `step-03-done` are on my fork). This check's own test is still to do: read this file's diff in GitHub Desktop, commit it as `step-00: readiness check`, tag it `step-00-done` and click **Push origin**.
+I committed, tagged and pushed steps 01 to 03 myself in GitHub Desktop (`step-01-done`, `step-02-done` and `step-03-done` are on my fork). Then I did this check's own test, all in GitHub Desktop:
+
+- In the **Changes** tab I selected only this file and read its diff. In one sentence: the diff adds my step 00 notes, with my tool versions on Windows 10 in PowerShell (Node.js, npm, Git and Wrangler) and the results of checks 2 to 7, while check 1 still needed this file to be committed, tagged and pushed.
+- I committed it to `main` as `step-00: readiness check` (commit `6987d21`).
+- In the **History** tab I created the tag `step-00-done` on that commit.
+- I clicked **Push origin**, and checked on GitHub that the commit and the tag `step-00-done` are on my fork, `Aqsagull99/learn-mcp`.
 
 ## Reflection
 
