@@ -67,7 +67,7 @@ npm install
 cp .dev.vars.example .dev.vars   # then put your own random BETTER_AUTH_SECRET in it
 npm run migrate:local            # creates the auth tables in local D1
 npm run typecheck
-npm test                         # 44 tests in the Workers runtime
+npm test                         # 49 tests in the Workers runtime
 npm run dev                      # http://localhost:8787/mcp
 ```
 

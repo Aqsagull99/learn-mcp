@@ -1,8 +1,9 @@
 import { type McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
 import type { Identity } from "./identity";
+import { listNoteSummaries } from "./note-list";
 import { noteKeys } from "./tenant";
-import type { Note, NoteSummary } from "./tools";
+import type { Note } from "./tools";
 
 /**
  * Publishes every note as a read-only resource at note://{id}.
@@ -12,7 +13,7 @@ import type { Note, NoteSummary } from "./tools";
  */
 export function registerResources(server: McpServer, identity: Identity): void {
   // Only this user's notes are listed and read (see src/tenant.ts).
-  const { prefix, keyFor } = noteKeys(identity);
+  const { keyFor } = noteKeys(identity);
 
   server.registerResource(
     "note",
@@ -20,20 +21,14 @@ export function registerResources(server: McpServer, identity: Identity): void {
     new ResourceTemplate("note://{id}", {
       // resources/list: one entry per note, built from the KV metadata only.
       list: async () => {
-        const listed = await env.NOTES.list<NoteSummary>({ prefix });
-        const resources = listed.keys.flatMap((key) =>
-          key.metadata
-            ? [
-                {
-                  uri: `note://${key.metadata.id}`,
-                  name: key.metadata.id,
-                  title: `${key.metadata.account}: ${key.metadata.title}`,
-                  description: `${key.metadata.priority} priority note from ${key.metadata.createdAt.slice(0, 10)}`,
-                  mimeType: "text/markdown",
-                },
-              ]
-            : [],
-        );
+        const summaries = await listNoteSummaries(identity); // every KV page, not just the first
+        const resources = summaries.map((note) => ({
+          uri: `note://${note.id}`,
+          name: note.id,
+          title: `${note.account}: ${note.title}`,
+          description: `${note.priority} priority note from ${note.createdAt.slice(0, 10)}`,
+          mimeType: "text/markdown",
+        }));
         return { resources };
       },
     }),

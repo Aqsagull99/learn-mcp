@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import type { Identity } from "./identity";
+import { listNoteSummaries } from "./note-list";
 import { noteKeys } from "./tenant";
 
 // ---------------------------------------------------------------------------
@@ -64,7 +65,7 @@ function toolError(message: string) {
  */
 export function registerTools(server: McpServer, identity: Identity, onNotesChanged: () => void): void {
   // Every key below is inside this user's own prefix (see src/tenant.ts).
-  const { prefix, keyFor } = noteKeys(identity);
+  const { keyFor } = noteKeys(identity);
 
   server.registerTool(
     "list_notes",
@@ -97,9 +98,8 @@ export function registerTools(server: McpServer, identity: Identity, onNotesChan
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ account, limit }) => {
-      // KV returns keys with their metadata, so this needs no extra reads.
-      const listed = await env.NOTES.list<NoteSummary>({ prefix });
-      let summaries = listed.keys.flatMap((key) => (key.metadata ? [key.metadata] : []));
+      // Every page of this user's keys, with their metadata, so no note body is read.
+      let summaries = await listNoteSummaries(identity);
 
       if (account) {
         const wanted = account.toLowerCase();
