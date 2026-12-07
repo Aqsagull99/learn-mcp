@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The Worker's name becomes part of its URL: learn-mcp-step-06.<account>.workers.dev
+  "name": "learn-mcp-step-06",
+  "main": "src/index.ts",
+  // Dates from 2026-08-04 turn Node.js compatibility on by default, so no nodejs_compat flag.
+  // Created on 2026-12-07 (UTC), but the pinned local runtime supports dates up to
+  // 2026-12-04 only, so tests and wrangler dev fail with a later date.
+  "compatibility_date": "2026-12-04",
+  // Workaround: the MCP SDK imports "zod/v4" and Better Auth imports "zod". In one
+  // bundle, esbuild then forgets to start zod before the MCP SDK uses it, and the
+  // Worker crashes on start ("ZodLazy is not a constructor"). One entry point fixes it.
+  "alias": {
+    "zod/v4": "zod"
+  },
+  "observability": {
+    "enabled": true
+  },
+  // The Worker's public origin. .dev.vars overrides it for local development.
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-06.aqsagull.workers.dev"
+  },
+  // Supplied with "wrangler deploy --secrets-file" the first time, and in .dev.vars locally.
+  // DATABASE_URL is the Neon connection string for this step's own branch (step-06).
+  // It holds a password, so it is a secret, never a var in this file.
+  "secrets": {
+    "required": ["BETTER_AUTH_SECRET", "DATABASE_URL"]
+  },
+  // Auth data only: users, sessions, companies and roles. In code this is env.DB.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learn-mcp-step-06-auth",
+      "database_id": "ebebe8ca-27f4-4f05-81cc-db996325dcae",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
