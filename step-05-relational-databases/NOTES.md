@@ -119,6 +119,40 @@ erDiagram
     }
 ```
 
+## The tools
+
+The KV notes tools, the `note://` resource and the `summarize_notes` prompt from steps 2 to 4 are gone, with the `NOTES` binding. The server now has:
+
+| Tool | What it does |
+| --- | --- |
+| `who_am_i`, `list_company_members` | From step 4, unchanged (D1) |
+| `describe_schema` | The five tables, their columns, keys and rules, and how many rows my company has in each. No sample rows, so the answer stays small |
+| `answer_business_question` | One of ten named questions, optionally for a date range (`from`, `to`) and with a `limit` of 1 to 20: `monthly_revenue`, `top_products`, `best_customers`, `revenue_by_category`, `revenue_by_city`, `average_order_value`, `largest_orders`, `inactive_customers`, `price_changes`, `products_never_sold` |
+| `compare_designs` | The same question asked of `staging.flat_sales` and of the normalized tables, with the differences spelled out: `total_revenue`, `units_by_product`, `customer_cities` |
+
+How they stay safe:
+
+- **No SQL from the model.** Every query is fixed SQL in `src/questions.ts` or `src/sales-tools.ts`. The model picks a question by name from an enum. Dates and the limit are checked by Zod and sent as parameters (`$2`, `$3`, `$4`), never pasted into the SQL. The inputs are `.strict()`, so extra fields such as `sql` or `orgId` are refused.
+- **Scoped to the company.** `$1` in every query is the company from the verified token (`src/tenant.ts`), and every table in every query is filtered by it. Sales belong to the company, so every member of a company sees the same sales.
+- **Read-only.** All three tools have `readOnlyHint: true`, and none of them writes.
+- **Clear errors.** A database failure returns a short message the model can pass on, and the details go to the logs.
+
+## Tests
+
+`npm test` runs against real Postgres, not a mock, because a mock can't catch a wrong SQL statement. Each run gets a Neon branch of its own (`test/neon-branch.ts`):
+
+1. It creates `test-run-<time>` from `production`, with a one-hour expiry.
+2. It applies every migration, which proves they run cleanly on a fresh branch.
+3. The tests run on it.
+4. The branch is deleted at the end (`test/global-setup.ts`).
+
+It needs `.secrets.neon-test` (git-ignored) with `NEON_API_KEY` and `NEON_PROJECT_ID`.
+
+- `test/sales.test.ts` checks each of the ten questions against totals worked out by hand from a small fixture (`test/fixture.ts`). It also checks the three comparisons and `describe_schema`, and that bad input is refused: an unknown question, a `sql` argument, a bad date, `from` after `to`, and a limit over 20.
+- `test/isolation.test.ts`: another company gets no rows from any question or comparison, and never sees the demo company. A member sees their company's sales. An `orgId` argument is refused. The database rejects an order pointing at another company's customer, a zero quantity, a negative price and a duplicate email.
+
+Result: 5 test files, 55 tests passed, and no test branch was left behind.
+
 ## Seeing the data in my own company
 
 The sample data belongs to the demo company `org_demo`. To copy it into my own company:

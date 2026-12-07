@@ -26,15 +26,6 @@
   "secrets": {
     "required": ["BETTER_AUTH_SECRET", "DATABASE_URL"]
   },
-  // This step has its own KV namespace, because steps 2 and 3 are open to anyone.
-  // The notes live in Workers KV, not in the Worker's memory, so every copy
-  // of the Worker sees the same notes. In code this namespace is env.NOTES.
-  "kv_namespaces": [
-    {
-      "binding": "NOTES",
-      "id": "b93379752466437dbb2a67a7b1ef4be8"
-    }
-  ],
   // Auth data only: users, sessions, companies and roles. In code this is env.DB.
   "d1_databases": [
     {

@@ -50,7 +50,7 @@ export function signInPage(): Response {
   return page(
     "Sign in",
     `<h1>Sign in to Stockroom</h1>
-<p class="muted">Sign in to connect your AI assistant to your Stockroom notes.</p>
+<p class="muted">Sign in to connect your AI assistant to your Stockroom sales data.</p>
 <form id="form">
   <label id="name-label" hidden>Your name<input id="name" autocomplete="name"></label>
   <label>Email<input id="email" type="email" required autocomplete="email"></label>
@@ -81,7 +81,7 @@ export function selectCompanyPage(): Response {
   return page(
     "Choose a company",
     `<h1>Choose a company</h1>
-<p class="muted">Your AI assistant will work with this company's notes.</p>
+<p class="muted">Your AI assistant will work with this company's sales data.</p>
 <div id="companies">Loading…</div>`,
     `
   (async () => {
@@ -112,7 +112,7 @@ export function consentPage(): Response {
   return page(
     "Allow access",
     `<h1>Allow access?</h1>
-<p><strong id="client">An app</strong> wants to use Stockroom as you: read, create and delete your notes in the company you chose.</p>
+<p><strong id="client">An app</strong> wants to use Stockroom as you: read the sales data of the company you chose. It can't change anything.</p>
 <p class="muted">The app's name is what it says about itself. Allow only if you just started connecting it.</p>
 <button id="allow">Allow</button>
 <button id="deny" class="secondary">Deny</button>`,

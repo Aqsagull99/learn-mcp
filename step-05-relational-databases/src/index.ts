@@ -6,9 +6,7 @@ import { registerAccountTools } from "./account-tools";
 import { createAuth } from "./auth";
 import { type Identity, IdentityError, resolveIdentity } from "./identity";
 import { consentPage, selectCompanyPage, signInPage } from "./pages";
-import { registerPrompts } from "./prompts";
-import { registerResources } from "./resources";
-import { registerTools } from "./tools";
+import { registerSalesTools } from "./sales-tools";
 
 /**
  * Builds a fresh MCP server. The handler calls this once for every request,
@@ -22,12 +20,9 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   if (!identity) throw new Error("No verified identity for this request.");
 
   const server = new McpServer({ name: "learn-mcp-step-05", version: "0.1.0" });
+  // D1 still answers who you are; Neon answers questions about the company's sales.
   registerAccountTools(server, identity, env.DB);
-  // When a note is created or deleted, tell listening clients that the list
-  // of note:// resources changed, so they can fetch it again.
-  registerTools(server, identity, () => mcpHandler.notify.resourcesChanged());
-  registerResources(server, identity);
-  registerPrompts(server);
+  registerSalesTools(server, identity, env.DATABASE_URL);
   return server;
 }
 

@@ -1,54 +1,47 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { callTool, companyOf, connect, mcp, signUp } from "./oauth";
+import { withClient } from "../src/db";
+import { QUESTION_NAMES } from "../src/questions";
+import { seedSales } from "./fixture";
+import { callTool, companyOf, connect, signUp } from "./oauth";
 
-/** Two people with their own companies, both connected. */
+/** Two people with their own companies, both connected. Sara's company has sales; Ali's has none. */
 async function twoUsers() {
   const sara = await signUp("sara");
   const ali = await signUp("ali");
+  await seedSales(await companyOf(sara.userId));
   return {
     sara: { ...sara, token: await connect(sara.cookie) },
     ali: { ...ali, token: await connect(ali.cookie) },
   };
 }
 
-async function saveNote(token: string, title: string): Promise<string> {
-  const result = await callTool(token, "create_note", { account: "Karachi Foods", title, body: `${title} body` });
-  return result.structuredContent.note.id;
-}
-
-describe("tenant isolation: each user sees only their own notes", () => {
-  it("does not let one user read, list or delete another user's note", async () => {
+describe("tenant isolation: each company sees only its own sales", () => {
+  it("gives another company no rows for any of the ten questions", async () => {
     const { sara, ali } = await twoUsers();
-    const id = await saveNote(sara.token, "Sara's secret price");
+    for (const question of QUESTION_NAMES) {
+      const theirs = await callTool(ali.token, "answer_business_question", { question });
+      // average_order_value always returns one row of zeros; every other question returns nothing.
+      const rows = question === "average_order_value" ? [{ orders: 0, revenue: 0, average_order_value: 0 }] : [];
+      expect(theirs.structuredContent.rows, question).toEqual(rows);
+    }
+    // The demo company's 306 orders (from the migrations) never show up either.
+    const schema = await callTool(ali.token, "describe_schema");
+    for (const table of schema.structuredContent.tables) expect(table.rowsInMyCompany).toBe(0);
 
-    const read = await callTool(ali.token, "get_note", { id });
-    expect(read.isError).toBe(true);
-
-    const listed = await callTool(ali.token, "list_notes");
-    expect(listed.structuredContent.notes).toEqual([]);
-
-    const deleted = await callTool(ali.token, "delete_note", { id });
-    expect(deleted.isError).toBe(true);
-
-    // Sara's note is untouched.
-    const stillThere = await callTool(sara.token, "get_note", { id });
-    expect(stillThere.structuredContent.note.title).toBe("Sara's secret price");
+    // Sara still sees her own.
+    const own = await callTool(sara.token, "answer_business_question", { question: "average_order_value" });
+    expect(own.structuredContent.rows[0].orders).toBe(3);
   });
 
-  it("does not let one user read another user's note as a resource", async () => {
-    const { sara, ali } = await twoUsers();
-    const id = await saveNote(sara.token, "Sara's resource");
-    const uri = `note://${id}`;
-
-    const listed = await (await mcp(ali.token, "resources/list", {})).json<{ result: { resources: { uri: string }[] } }>();
-    expect(listed.result.resources.map((r) => r.uri)).not.toContain(uri);
-
-    const read = await (await mcp(ali.token, "resources/read", { uri }, uri)).json<{ result: { contents: { text: string }[] } }>();
-    expect(read.result.contents[0].text).toContain("No note with id");
+  it("keeps the flat spreadsheet apart too", async () => {
+    const { ali } = await twoUsers();
+    const compared = await callTool(ali.token, "compare_designs", { comparison: "customer_cities" });
+    expect(compared.structuredContent.flat).toEqual([]);
+    expect(compared.structuredContent.normalized).toEqual([]);
   });
 
-  it("keeps a member's notes apart from an admin's in the same company", async () => {
+  it("shows a company's sales to every member of that company", async () => {
     const { sara, ali } = await twoUsers();
     // Make Ali a member of Sara's company, and connect him to it.
     const company = await companyOf(sara.userId);
@@ -60,16 +53,70 @@ describe("tenant isolation: each user sees only their own notes", () => {
       .run();
     const aliInCompany = await connect(ali.cookie);
 
-    await saveNote(sara.token, "Admin's own note");
-    const listed = await callTool(aliInCompany, "list_notes");
-    expect(listed.structuredContent.notes).toEqual([]);
+    const result = await callTool(aliInCompany, "answer_business_question", { question: "average_order_value" });
+    expect(result.structuredContent.rows[0].orders).toBe(3);
   });
 
-  it("stores every note under its owner's company and user prefix", async () => {
+  it("does not accept a company id as tool input", async () => {
+    const { sara, ali } = await twoUsers();
+    const result = await callTool(ali.token, "answer_business_question", {
+      question: "best_customers",
+      orgId: await companyOf(sara.userId),
+    });
+    expect(result.isError).toBe(true);
+  });
+});
+
+describe("the database refuses rows that cross companies", () => {
+  it("rejects an order that points at another company's customer", async () => {
+    const { sara, ali } = await twoUsers();
+    const saraCompany = await companyOf(sara.userId);
+    const aliCompany = await companyOf(ali.userId);
+
+    // Sara's company has customer 1. An order for Ali's company can't point at it,
+    // because the foreign key is (org_id, customer_id), not customer_id alone.
+    const error = await withClient(env.DATABASE_URL, (client) =>
+      client
+        .query(`insert into orders (org_id, order_id, customer_id, order_date) values ($1, 99, 1, '2026-03-01')`, [aliCompany])
+        .then(() => null, (e: Error) => e.message),
+    );
+    expect(error).toContain("orders_org_id_customer_id_fkey");
+    expect(saraCompany).not.toBe(aliCompany);
+  });
+});
+
+describe("constraints", () => {
+  const tryInsert = (sql: string, values: unknown[]) =>
+    withClient(env.DATABASE_URL, (client) => client.query(sql, values).then(() => "inserted", (e: Error) => e.message));
+
+  it("refuses a quantity of zero and a negative price", async () => {
     const { sara } = await twoUsers();
-    const id = await saveNote(sara.token, "Where am I stored?");
-    const key = `org:${await companyOf(sara.userId)}:user:${sara.userId}:note:${id}`;
-    expect(await env.NOTES.get(key)).not.toBeNull();
+    const company = await companyOf(sara.userId);
+    const sql = `insert into order_items (org_id, order_id, line_no, product_id, quantity, unit_price) values ($1, 2, 9, 1, $2, $3)`;
+    expect(await tryInsert(sql, [company, 0, 10])).toContain("order_items_quantity_check");
+    expect(await tryInsert(sql, [company, 1, -5])).toContain("order_items_unit_price_check");
+  });
+
+  it("refuses a second customer with the same email in one company", async () => {
+    const { sara } = await twoUsers();
+    const company = await companyOf(sara.userId);
+    const result = await tryInsert(
+      `insert into customers (org_id, name, email, city) values ($1, 'Copy', 'a@shop.example', 'Lahore')`,
+      [company],
+    );
+    expect(result).toContain("customers_org_id_email_key");
+  });
+
+  it("records every migration that ran", async () => {
+    const rows = await withClient(env.DATABASE_URL, async (client) =>
+      (await client.query<{ name: string }>("select name from public.schema_migrations order by name")).rows,
+    );
+    expect(rows.map((r) => r.name)).toEqual([
+      "0001_staging_flat_sales.sql",
+      "0002_first_normal_form.sql",
+      "0003_second_normal_form.sql",
+      "0004_third_normal_form.sql",
+    ]);
   });
 });
 
@@ -89,13 +136,5 @@ describe("roles", () => {
     const result = await callTool(ali.token, "list_company_members");
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("403");
-  });
-
-  it("does not accept a company or user id as tool input", async () => {
-    const { ali, sara } = await twoUsers();
-    const id = await saveNote(sara.token, "Not yours");
-    // Extra arguments are ignored: the tools only read the identity from the token.
-    const result = await callTool(ali.token, "get_note", { id, orgId: await companyOf(sara.userId), userId: sara.userId });
-    expect(result.isError).toBe(true);
   });
 });

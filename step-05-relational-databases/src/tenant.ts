@@ -1,20 +1,17 @@
 import type { Identity } from "./identity";
 
 /**
- * Where one user's notes live in Workers KV.
+ * The company a request may read, taken from the verified identity.
  *
- * Every key starts with the company and the user, both taken from the
- * verified identity, never from a tool argument:
+ * Every sales query is filtered by this orgId, passed as a query parameter
+ * ($1). It comes only from the signed token (see src/identity.ts), never from
+ * a tool argument, so a caller can't ask for another company's rows.
  *
- *   org:<orgId>:user:<userId>:note:<noteId>
- *
- * A tool can only build keys inside this prefix, and a list only reads this
- * prefix, so one user's notes can't come back for anyone else.
+ * Sales belong to the company, not to one person, so every member of a
+ * company sees the same sales. Step 6 adds row-level security, so the
+ * database itself enforces this too, and step 7 grows this file into the
+ * full tenant module.
  */
-export function noteKeys(identity: Identity) {
-  const prefix = `org:${identity.orgId}:user:${identity.userId}:note:`;
-  return {
-    prefix,
-    keyFor: (noteId: string) => `${prefix}${noteId}`,
-  };
+export function tenantOf(identity: Identity): { orgId: string } {
+  return { orgId: identity.orgId };
 }
