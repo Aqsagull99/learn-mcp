@@ -1,4 +1,4 @@
-**Live MCP URL:** ✍️ TODO: add after deploying (https://learn-mcp-step-05.aqsagull.workers.dev/mcp)
+**Live MCP URL:** https://learn-mcp-step-05.aqsagull.workers.dev/mcp
 
 # Step 05 notes: Relational databases and normal forms with Neon
 
@@ -152,6 +152,28 @@ It needs `.secrets.neon-test` (git-ignored) with `NEON_API_KEY` and `NEON_PROJEC
 - `test/isolation.test.ts`: another company gets no rows from any question or comparison, and never sees the demo company. A member sees their company's sales. An `orgId` argument is refused. The database rejects an order pointing at another company's customer, a zero quantity, a negative price and a duplicate email.
 
 Result: 5 test files, 55 tests passed, and no test branch was left behind.
+
+## Deploy
+
+- `.secrets.step-05` (git-ignored) holds the production `DATABASE_URL` for the `step-05` branch, and its own `BETTER_AUTH_SECRET`, different from the local one.
+- `npm run db:migrate -- .secrets.step-05` applied 0001 to 0004 to the fresh `step-05` branch. A second run said "Nothing to apply".
+- `npx wrangler deploy --secrets-file .secrets.step-05` deployed `learn-mcp-step-05` with both values stored as Wrangler secrets (checked with `wrangler secret list`).
+- Checked live: `/` answers, `/mcp` without a token returns 401 with the sign-in metadata, and step 4's Worker still runs.
+- The `step-05` and `step-05-dev` branches have no auto-delete. The unused `learn-mcp-step-05-notes` KV namespace was deleted.
+
+## Testing in Claude and ChatGPT
+
+I signed up on the live server, and `who_am_i` gave my company id. I ran `npm run db:seed-mine -- <id> .secrets.step-05` to copy the demo sales into my company. ChatGPT signed in with the same account and showed the same company id.
+
+| Prompt | Tool the model used | Checked against the database |
+| --- | --- | --- |
+| Explain how my sales database is designed | `describe_schema` | 5 tables, with 12 customers, 8 categories, 15 products, 306 orders and 762 order items in my company |
+| Top 5 customers by revenue, and their cities | `answer_business_question` (`best_customers`) | Khyber Wholesale, Peshawar: 327,580 from 28 orders |
+| Revenue month by month, and the best month | `answer_business_question` (`monthly_revenue`) | August 2026: 320,350 from 26 orders. Lowest was May: 257,130 |
+| Products sold at more than one price | `answer_business_question` (`price_changes`) | Only Cooking Oil 5L: 2,650 and 2,890 |
+| Why the old spreadsheet gave Al-Noor two cities | `compare_designs` (`customer_cities`) | Flat table: Islamabad and Lahore. `customers` table: Islamabad only |
+
+Screenshots (cropped to the chat): `claude.png`, `claude-2.png` and `claude-3.png` for Claude, and `chatgpt.png`, `chatgpt-2.png` and `chatgpt-3.png` for ChatGPT.
 
 ## Seeing the data in my own company
 
