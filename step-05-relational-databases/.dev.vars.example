@@ -1,0 +1,8 @@
+# Copy this file to .dev.vars (git ignores it) and replace the secret with your own.
+# Generate one: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+BETTER_AUTH_SECRET=replace-me-with-your-own-random-value
+BETTER_AUTH_URL=http://localhost:8787
+# The Neon connection string of your dev branch (step-05-dev), from Connect in the Neon console.
+# Local runs and "npm run db:migrate" use it. Never paste it into a chat or commit it.
+# Use sslmode=verify-full and delete "&channel_binding=require": pg can't do channel binding inside a Worker.
+DATABASE_URL=postgresql://user:password@your-endpoint.region.aws.neon.tech/neondb?sslmode=verify-full
