@@ -183,3 +183,9 @@ The sample data belongs to the demo company `org_demo`. To copy it into my own c
 2. Run `npm run db:seed-mine -- <myOrgId>` (add `.secrets.step-05` as a second argument for the step-05 branch).
 
 It copies all five tables and `staging.flat_sales` in one transaction, keeps the ids, and skips rows that are already there, so running it twice is safe. Tested on the dev branch with a test company, which was deleted afterwards.
+
+## Reflection
+
+- **What I learned:** I learned how to create and manage branches in Neon and understood their purpose. I also learned how to handle Neon connection issues, including the duplicate prefix in `.dev.vars` and the `channel_binding` problem.
+- **What was hard, and how I got past it:** Understanding database anomalies was challenging. I explored update, insert and delete anomalies through SQL queries, using examples such as Al-Noor having two different cities and Bismillah Traders disappearing from the data.
+- **What I will learn next on my own:** I want to learn more about PostgreSQL, especially how database relationships, primary keys, foreign keys and tenant isolation work together to keep business data accurate and secure.
