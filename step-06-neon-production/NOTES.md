@@ -219,6 +219,46 @@ Each bug was planted, the two tests run, and the bug removed (the code was resto
    - The protected-resource metadata returns 200.
    - `wrangler secret list` shows only `BETTER_AUTH_SECRET`: the Worker has no database connection string at all, so its only way to Neon is the Hyperdrive binding.
 
+## Testing in Claude and ChatGPT
+
+**Setup:**
+- Connected both apps to the step-06 URL.
+- Signed up on this step's new D1, which gave a new company: "Aqsa Gull (personal)", admin.
+- Got the company id from `who_am_i`.
+- Seeded the demo sales into it on the production branch with `npm run db:seed-mine -- <companyId> .secrets.db-prod`: 306 orders and 762 lines.
+- Checked as `stockroom_connector` with the company set: 306 orders, revenue 3,413,520, and only **1** company visible. The branch also holds step 5's old company, which row-level security hides.
+
+**What the apps answered** (each number checked against the database):
+
+| Prompt | Claude | ChatGPT | Database |
+| --- | --- | --- | --- |
+| 5 most recent orders, then the next 5 (`list_orders` with a cursor) | #300 to #296, then the next page; "306 orders, revenue 3,413,520" | same orders | 306 orders, 3,413,520 |
+| Khyber's orders in March 2026 | 3 orders, 48,150 (#98, #87, #76) | 3 orders, same | 3 orders, 48,150 |
+| Orders with cooking oil, May to July 2026 | 10 orders, 160,560 | 10 orders | 10 orders, 160,560; prices 2,650 and 2,890 |
+| Sales by month in 2026 (`get_sales_summary`) | a chart; August best at 320,350 | the same months | August 320,350 |
+
+**Creating an order.** In both apps: "Record a new order for Khyber: 3 units of Cooking Oil and 2 units of the cheapest tea. Confirm the details with me before you create it."
+- Both models showed the order and asked first, as the tool description asks.
+  - Claude priced it and noticed Black Tea 950g is the only tea.
+  - ChatGPT asked which tea, because there is no tool that lists products.
+- After "yes", Claude recorded **#307** and ChatGPT recorded **#308**: Cooking Oil 5L ×3 at 2,890 and Black Tea 950g ×2 at 1,750, total 12,170, dated 2026-12-08.
+- In the database, both orders have `created_by` = my user id, and the prices were copied from `list_price`. They were made in two separate transactions (`xmin` 7189 and 7191), one per app.
+- Asked for the newest order afterwards, Claude saw both and suspected a duplicate or a retry. It wasn't one: each app made one call. It does show why `create_order` is marked `idempotentHint: false`, and why the model must confirm before calling it.
+- Since step 5's 306 orders, the company now has 308 orders and revenue 3,437,860.
+
+**Screenshots** (cropped):
+- `claude.png` and `chatgpt.png`: paging
+- `claude-2.png` and `chatgpt-2.png`: Khyber in March
+- `claude-3.png` and `chatgpt-3.png`: cooking oil
+- `claude-4.png` and `chatgpt-4.png`: monthly totals
+- `claude-5.png` and `chatgpt-5.png`: the order confirmed before it is created
+- `claude-6.png` and `chatgpt-6.png`: the order recorded
+- `claude-7.png` and `chatgpt-7.png`: the new order in `list_orders`
+
+## Proof the requests went through Hyperdrive
+
+After the prompts, `pg_stat_activity` on the production branch (read as the owner) showed 5 idle connections for `stockroom_connector` with `application_name` **"Cloudflare Hyperdrive"**, last active at the time of the prompts. That is Hyperdrive's pool. The Worker has no other way to reach Neon: `wrangler secret list` shows only `BETTER_AUTH_SECRET`, and the code reads only `env.HYPERDRIVE.connectionString`. The Hyperdrive config's Metrics tab in the Cloudflare dashboard shows the same queries. Its cache hit count stays at 0, because caching is off.
+
 ## Local secret files (all git-ignored)
 
 | File | Holds |
