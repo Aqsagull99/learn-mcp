@@ -2,6 +2,38 @@
 
 **Live MCP URL:** not deployed yet.
 
+## This step's own resources
+
+Nothing is shared with step 6, so step 6 stays live while it is graded.
+
+| Resource | Name | Notes |
+| --- | --- | --- |
+| Worker | `learn-mcp-step-07` | not deployed yet |
+| D1 (sign-in data) | `learn-mcp-step-07-auth` | migrations `0001_auth` and `0002_tenants` applied, remote and local |
+| Neon branch, production | `step-07` | made from `step-06` |
+| Neon branch, dev | `step-07-dev` | made from `step-06-dev` |
+| Dedicated database | `stockroom_acme` on both branches | the enterprise company's own database, in the same Neon project (no extra cost) |
+| Hyperdrive, shared | `learn-mcp-step-07-db` (binding `HYPERDRIVE`) | caching off, `stockroom_connector` role |
+| Hyperdrive, dedicated | `learn-mcp-step-07-db-acme` (binding `HYPERDRIVE_ACME`) | caching off, `stockroom_connector` role |
+| Workers KV | `learn-mcp-step-07-settings` | company settings cache (instruction 5) |
+
+`compatibility_date` stays `2026-12-04`: the pinned local runtime rejects later dates.
+
+## Build log
+
+1. **Copied step 6** into this folder, renamed 06 to 07 everywhere, and created the resources above. Typecheck and 94 tests passed.
+2. **Tenancy decision record** in `TENANCY.md`: shared schema with row-level security for most companies, a dedicated Neon database for an enterprise tier, schema per tenant not chosen. I decided the `tenants` table goes in D1.
+3. **One tenant context per request** (`src/tenant.ts`): `{ orgId, userId, role, tier, requestId }` from the verified token, with membership and role read from D1 on every request. Helpers `tenantKey`, `tenantObjectName` and the `TenantEnvelope` type. Negative tests in `test/tenancy/`: a removed member, a demoted admin, and a tool argument naming another company. A planted bug (everyone treated as admin) was caught.
+4. **Tenant router**: `databaseFor(ctx)` sends shared companies to `HYPERDRIVE` and an enterprise company to its own binding, and fails closed when a binding is wrong. I chose the dedicated database in the same Neon project, not a separate project. `npm run db:migrate:all` migrates every tenant database. No tool file mentions a tier. A planted bug (fall back to the shared database) was caught. 128 tests passed.
+5. **Company tools**: `list_my_companies` (switching company means reconnecting), `get_company_settings`, and admin-only `update_company_settings`, `invite_member` and `remove_member`. Settings live in Neon (`company_settings`, migration 0008, with row-level security) and are cached in KV under `org:<orgId>:settings`, cleared on update. Invitations are accepted on `/accept-invitation`, only by a signed-in user whose verified email matches; the server sends no email. The data matrix caught TRUNCATE on the new table; migration 0009 fixed it. A planted bug (cache not cleared) was caught. 144 tests passed.
+
+## Commands for this step
+
+- `npm run db:migrate:all` (dev) and `npm run db:migrate:all -- .secrets.db-prod` (production): the same migrations on every tenant database.
+- `npm run db:connector-password` (dev) and `npm run db:connector-password -- .secrets.db-prod`: a new connector password for the branch. After a production rotation, update **both** Hyperdrive configs, because the password belongs to the branch.
+- `npm run migrate:remote`: D1 sign-in migrations on the deployed database.
+- To let an invited person accept (this server verifies no email): check who they are, then mark their email verified, for example `npx wrangler d1 execute DB --remote --command "update \"user\" set \"emailVerified\" = 1 where \"email\" = 'person@example.com'"`.
+
 ## Practice questions: answer key
 
 Practice: 1 D, 2 B, 3 A, 4 C, 5 B, 6 D, 7 C, 8 A, 9 B, 10 C

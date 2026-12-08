@@ -112,7 +112,7 @@ export function consentPage(): Response {
   return page(
     "Allow access",
     `<h1>Allow access?</h1>
-<p><strong id="client">An app</strong> wants to use Stockroom as you: read the sales data of the company you chose. It can't change anything.</p>
+<p><strong id="client">An app</strong> wants to use Stockroom as you, in the company you chose: read its sales, record orders, and, if you are an admin, change its settings and its members.</p>
 <p class="muted">The app's name is what it says about itself. Allow only if you just started connecting it.</p>
 <button id="allow">Allow</button>
 <button id="deny" class="secondary">Deny</button>`,
@@ -128,5 +128,62 @@ export function consentPage(): Response {
   })();
   document.getElementById("allow").onclick = () => send("/oauth2/consent", { accept: true });
   document.getElementById("deny").onclick = () => send("/oauth2/consent", { accept: false });`,
+  );
+}
+
+/**
+ * Where an invited person accepts. It needs a signed-in browser session, so it
+ * signs the person in first if needed, then posts to /accept-invitation on
+ * this site (src/index.ts). The server checks everything again there.
+ */
+export function acceptInvitationPage(): Response {
+  return page(
+    "Join a company",
+    `<h1>Join a company on Stockroom</h1>
+<p class="muted">Sign in with the email address the invitation was for, then accept.</p>
+<form id="signin" hidden>
+  <label>Email<input id="email" type="email" required autocomplete="email"></label>
+  <label>Password<input id="password" type="password" required autocomplete="current-password"></label>
+  <button>Sign in</button>
+</form>
+<div id="accept" hidden>
+  <p>Signed in as <strong id="who"></strong>.</p>
+  <button id="go">Accept the invitation</button>
+</div>
+<p id="done" role="status"></p>`,
+    `
+  const invitationId = new URLSearchParams(location.search).get("id") || "";
+  async function show() {
+    const response = await fetch("/api/auth/get-session");
+    const session = response.ok ? await response.json() : null;
+    document.getElementById("signin").hidden = Boolean(session);
+    document.getElementById("accept").hidden = !session;
+    // textContent, never innerHTML.
+    if (session) document.getElementById("who").textContent = session.user.email;
+  }
+  document.getElementById("signin").onsubmit = async (event) => {
+    event.preventDefault();
+    errorBox().textContent = "";
+    const response = await fetch("/api/auth/sign-in/email", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: document.getElementById("email").value, password: document.getElementById("password").value }),
+    });
+    if (!response.ok) { errorBox().textContent = "That email and password didn't work."; return; }
+    await show();
+  };
+  document.getElementById("go").onclick = async () => {
+    errorBox().textContent = "";
+    const response = await fetch("/accept-invitation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ invitationId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { errorBox().textContent = data.message || "Something went wrong. Please try again."; return; }
+    document.getElementById("accept").hidden = true;
+    document.getElementById("done").textContent = data.message;
+  };
+  show();`,
   );
 }

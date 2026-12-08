@@ -48,6 +48,14 @@
       "id": "32e4c1befe904127a7f885f1a00d3464"
     }
   ],
+  // A cache of each company's settings, under org:<orgId>:settings (tenantKey).
+  // Neon is the source of truth; an update clears the company's key.
+  "kv_namespaces": [
+    {
+      "binding": "SETTINGS_CACHE",
+      "id": "b8d43a9de07f45779a58d29538089a70"
+    }
+  ],
   // Auth data only: users, sessions, companies and roles. In code this is env.DB.
   "d1_databases": [
     {

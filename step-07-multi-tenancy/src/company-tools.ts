@@ -1,0 +1,229 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import { type AuthAdapter, inviteMember, removeMember } from "./members";
+import { getSettings, settingsSchema, updateSettings } from "./settings";
+import type { TenantContext } from "./tenant";
+import { READ_ONLY, toolError, ToolInputError } from "./tool-helpers";
+
+/** What the company tools need besides the tenant context. */
+export interface CompanyToolDeps {
+  /** D1: memberships and companies. */
+  db: D1Database;
+  /** Workers KV: the settings cache. */
+  cache: KVNamespace;
+  /** Better Auth's database adapter, built only when a member tool needs it. */
+  adapter: () => Promise<AuthAdapter>;
+  /** The server's public origin, for invitation links. */
+  baseURL: string;
+}
+
+/** The 403-style reply a member gets from an admin-only tool. */
+const adminsOnly = (what: string) =>
+  toolError(`403 Forbidden: only company admins can ${what}. Ask an admin of your company.`);
+
+/**
+ * Runs a tool's work, turning a ToolInputError into a message the model can act
+ * on, and anything else into a short fixed message (no details in the reply).
+ */
+async function guarded<T>(ctx: TenantContext, tool: string, work: () => Promise<T>) {
+  try {
+    return { ok: true as const, value: await work() };
+  } catch (error) {
+    if (error instanceof ToolInputError) return { ok: false as const, error: toolError(error.message) };
+    const code = (error as Error & { code?: string }).code ?? "unknown";
+    console.error(JSON.stringify({ event: "company_tool_error", tool, code, orgId: ctx.orgId, requestId: ctx.requestId }));
+    return { ok: false as const, error: toolError("That didn't work on the server just now. Try again in a moment.") };
+  }
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+const settingsChange = z
+  .object({
+    currency: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z]{3}$/, "Use a three-letter ISO currency code, such as PKR or USD.")
+      .optional()
+      .describe("ISO 4217 currency code for amounts, for example PKR or USD."),
+    fiscal_year_start_month: z
+      .number()
+      .int()
+      .min(1)
+      .max(12)
+      .optional()
+      .describe("The month the financial year starts: 1 for January to 12 for December. For example 7 for July."),
+    sales_threshold: z
+      .number()
+      .min(0)
+      .max(9_999_999_999.99)
+      .multipleOf(0.01, "Use at most two decimal places.")
+      .optional()
+      .describe("Orders at or above this amount (in the company currency) count as large sales."),
+  })
+  .strict()
+  .refine((v) => v.currency !== undefined || v.fiscal_year_start_month !== undefined || v.sales_threshold !== undefined, {
+    message: "Give at least one setting to change.",
+  });
+
+const emailInput = z.string().trim().toLowerCase().email("Give a valid email address.").max(254);
+
+/**
+ * Tools about the caller's company: which companies they belong to, the
+ * company's settings, and (for admins) its members. All of them read the
+ * tenant context; none takes a company or user id, and none changes the
+ * company a token speaks for.
+ */
+export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps: CompanyToolDeps): void {
+  server.registerTool(
+    "list_my_companies",
+    {
+      title: "List the companies I belong to",
+      description:
+        "List every Stockroom company the signed-in user belongs to, with their role in each, and mark the one this " +
+        "connection works in. A connection always works in one company. To work in another company the user must " +
+        "disconnect and connect again, choosing that company when signing in; no tool can switch it.",
+      inputSchema: z.object({}).strict(),
+      outputSchema: z.object({
+        companies: z.array(z.object({ name: z.string(), role: z.string(), current: z.boolean() })),
+        howToSwitch: z.string(),
+      }),
+      annotations: READ_ONLY,
+    },
+    async () => {
+      const { results } = await deps.db
+        .prepare(
+          `select o."id" as id, o."name" as name, m."role" as role
+           from "member" m join "organization" o on o."id" = m."organizationId"
+           where m."userId" = ? order by o."name"`,
+        )
+        .bind(ctx.userId)
+        .all<{ id: string; name: string; role: string }>();
+      const companies = results.map((c) => ({ name: c.name, role: c.role, current: c.id === ctx.orgId }));
+      const howToSwitch =
+        "To work in another company, disconnect this connector in your AI assistant and connect again, choosing that company when you sign in.";
+      const lines = companies.map((c) => `- ${c.name} (${c.role})${c.current ? " ← this connection" : ""}`);
+      return {
+        content: [{ type: "text", text: `You belong to ${companies.length} company(ies):\n${lines.join("\n")}\n${howToSwitch}` }],
+        structuredContent: { companies, howToSwitch },
+      };
+    },
+  );
+
+  server.registerTool(
+    "get_company_settings",
+    {
+      title: "Show my company's settings",
+      description:
+        "Show the signed-in user's company settings: its currency, the month its financial year starts, and the sales " +
+        "threshold above which an order counts as a large sale. Any member may read them. If the company has none yet, " +
+        "it says so; an admin can set them with update_company_settings.",
+      inputSchema: z.object({}).strict(),
+      outputSchema: z.object({ settings: settingsSchema.nullable() }),
+      annotations: READ_ONLY,
+    },
+    async () => {
+      const result = await guarded(ctx, "get_company_settings", () => getSettings(ctx, deps.cache));
+      if (!result.ok) return result.error;
+      const { settings } = result.value;
+      const text = settings
+        ? `Currency ${settings.currency}, financial year starts in ${MONTHS[settings.fiscal_year_start_month - 1]}, ` +
+          `large sales from ${settings.sales_threshold} ${settings.currency}. Last changed ${settings.updated_at}.`
+        : "Your company has no settings yet. An admin can set them with update_company_settings.";
+      return { content: [{ type: "text", text }], structuredContent: { settings } };
+    },
+  );
+
+  server.registerTool(
+    "update_company_settings",
+    {
+      title: "Change my company's settings (admins only)",
+      description:
+        "Change one or more of the signed-in user's company settings: currency (ISO code such as PKR), " +
+        "fiscal_year_start_month (1 to 12) and sales_threshold. The first time, all three are needed. It replaces the " +
+        "old values, so confirm the new ones with the user first. Only company admins may use it; for anyone else it " +
+        "returns a 403 'admins only' error.",
+      inputSchema: settingsChange,
+      outputSchema: z.object({ settings: settingsSchema }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (change) => {
+      // The role comes from D1 on this very request (src/tenant.ts), not from the token.
+      if (ctx.role !== "admin") return adminsOnly("change the company settings");
+      const result = await guarded(ctx, "update_company_settings", () => updateSettings(ctx, deps.cache, change));
+      if (!result.ok) return result.error;
+      const settings = result.value;
+      const text =
+        `Saved: currency ${settings.currency}, financial year starts in ${MONTHS[settings.fiscal_year_start_month - 1]}, ` +
+        `large sales from ${settings.sales_threshold} ${settings.currency}.`;
+      return { content: [{ type: "text", text }], structuredContent: { settings } };
+    },
+  );
+
+  server.registerTool(
+    "invite_member",
+    {
+      title: "Invite someone to my company (admins only)",
+      description:
+        "Invite a person, by email, to join the signed-in user's company as a member or an admin. The server sends no " +
+        "email: it returns a link that the admin shares with the person, who opens it, signs in with that same email " +
+        "and accepts. The person's email must be verified. Inviting the same email again renews the link. Only " +
+        "company admins may use it; for anyone else it returns a 403 'admins only' error.",
+      inputSchema: z
+        .object({
+          email: emailInput.describe("The email address of the person to invite."),
+          role: z.enum(["member", "admin"]).default("member").describe("Their role in the company. Defaults to member."),
+        })
+        .strict(),
+      outputSchema: z.object({
+        email: z.string(),
+        role: z.string(),
+        expiresAt: z.string(),
+        acceptUrl: z.string(),
+        renewed: z.boolean(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ email, role }) => {
+      if (ctx.role !== "admin") return adminsOnly("invite members");
+      const result = await guarded(ctx, "invite_member", async () => inviteMember(ctx, await deps.adapter(), { email, role }));
+      if (!result.ok) return result.error;
+      const { invitation, renewed } = result.value;
+      const acceptUrl = `${deps.baseURL}/accept-invitation?id=${encodeURIComponent(invitation.id)}`;
+      const expiresAt = new Date(invitation.expiresAt).toISOString();
+      const text =
+        `${renewed ? "Renewed the invitation" : "Invited"} ${invitation.email} as ${invitation.role}. No email was sent: ` +
+        `share this link with them. They open it, sign in with ${invitation.email} and accept. It works until ${expiresAt}.\n${acceptUrl}`;
+      return {
+        content: [{ type: "text", text }],
+        structuredContent: { email: invitation.email, role: invitation.role, expiresAt, acceptUrl, renewed },
+      };
+    },
+  );
+
+  server.registerTool(
+    "remove_member",
+    {
+      title: "Remove someone from my company (admins only)",
+      description:
+        "Remove a member from the signed-in user's company, by email. They lose access to the company's data on their " +
+        "very next call, in every connected assistant, and must be invited again to come back. It can't be undone, so " +
+        "confirm the email with the user first. An admin can't remove themselves. Only company admins may use it; for " +
+        "anyone else it returns a 403 'admins only' error.",
+      inputSchema: z.object({ email: emailInput.describe("The email of the member to remove.") }).strict(),
+      outputSchema: z.object({ email: z.string(), role: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ email }) => {
+      if (ctx.role !== "admin") return adminsOnly("remove members");
+      const result = await guarded(ctx, "remove_member", async () => removeMember(ctx, await deps.adapter(), email));
+      if (!result.ok) return result.error;
+      const removed = result.value;
+      return {
+        content: [{ type: "text", text: `Removed ${removed.email} (${removed.role}) from your company. Their access ends on their next call.` }],
+        structuredContent: removed,
+      };
+    },
+  );
+}

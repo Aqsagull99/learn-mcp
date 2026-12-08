@@ -39,8 +39,10 @@ export async function fetchClientMetadata(input: RequestInfo | URL, init?: Reque
   return response;
 }
 
-// Emails are not verified in this step, so invitations and every other
-// membership change over HTTP stay closed. Members are added with a D1 command.
+// The organization plugin's own membership endpoints (invite, accept, remove,
+// update roles) stay closed over HTTP. Admins invite and remove members with
+// MCP tools, and an invitee accepts on /accept-invitation, all of which write
+// through Better Auth's database adapter (src/members.ts).
 const OPEN_ORGANIZATION_PATHS = new Set(["/organization/list", "/organization/set-active"]);
 
 // Client and consent management endpoints. Any signed-in user could otherwise

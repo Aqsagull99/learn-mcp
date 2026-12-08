@@ -19,6 +19,7 @@ import { withClient } from "../src/db";
 import * as orderTools from "../src/order-tools";
 import { COMPARISONS, QUESTIONS } from "../src/questions";
 import * as salesTools from "../src/sales-tools";
+import * as settings from "../src/settings";
 import { parameterCount } from "../src/tool-helpers";
 import { seedSales } from "./fixture";
 import { companyOf, signUp } from "./oauth";
@@ -43,6 +44,7 @@ const CHECKED: Record<string, { sql: string; values: unknown[] }> = {
   MATCHING_TOTALS_SQL: { sql: orderTools.MATCHING_TOTALS_SQL, values: [EMPTY, null, null, null, null] },
   FIND_CUSTOMER_SQL: { sql: orderTools.FIND_CUSTOMER_SQL, values: [EMPTY, "Shop A"] },
   FIND_PRODUCTS_SQL: { sql: orderTools.FIND_PRODUCTS_SQL, values: [EMPTY, ["green tea", "crisps", "cake"]] },
+  GET_SETTINGS_SQL: { sql: settings.GET_SETTINGS_SQL, values: [EMPTY] },
 };
 
 /** Queries this check doesn't run, and why that's safe. */
@@ -50,6 +52,7 @@ const EXEMPT: Record<string, string> = {
   SCHEMA_COLUMNS_SQL: "reads the catalog (information_schema), which holds no company rows",
   SCHEMA_CONSTRAINTS_SQL: "reads the catalog (pg_constraint), which holds no company rows",
   INSERT_ORDER_SQL: "writes one row with org_id = $1; WITH CHECK refuses any other company",
+  UPSERT_SETTINGS_SQL: "writes one row with org_id = $1; WITH CHECK refuses any other company, and ON CONFLICT can only meet this company's row",
   INSERT_ORDER_ITEMS_SQL: "writes with org_id = $1; WITH CHECK and the (org_id, product_id) foreign key refuse another company's product",
 };
 
@@ -84,7 +87,7 @@ describe("query check: every tool query filters by company on its own", () => {
   });
 
   it("checks or exempts every query the tools export", () => {
-    const exported = [...Object.keys(salesTools), ...Object.keys(orderTools)].filter((name) => name.endsWith("_SQL"));
+    const exported = [...Object.keys(salesTools), ...Object.keys(orderTools), ...Object.keys(settings)].filter((name) => name.endsWith("_SQL"));
     const unlisted = exported.filter((name) => !(name in CHECKED) && !(name in EXEMPT));
     expect(unlisted).toEqual([]);
   });

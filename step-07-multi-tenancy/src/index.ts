@@ -2,10 +2,13 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
+import { z } from "zod";
 import { registerAccountTools } from "./account-tools";
-import { createAuth } from "./auth";
+import { type Auth, createAuth } from "./auth";
+import { registerCompanyTools } from "./company-tools";
+import { acceptInvitation, InvitationError } from "./members";
 import { registerOrderTools } from "./order-tools";
-import { consentPage, selectCompanyPage, signInPage } from "./pages";
+import { acceptInvitationPage, consentPage, selectCompanyPage, signInPage } from "./pages";
 import { registerSalesTools } from "./sales-tools";
 import { resolveTenant, type TenantContext, TenantError } from "./tenant";
 
@@ -27,7 +30,48 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   // The tenant module picks the company's database; tools never see a connection string.
   registerSalesTools(server, ctx);
   registerOrderTools(server, ctx);
+  // Company settings (Neon, cached in KV) and members (Better Auth's tables in D1).
+  registerCompanyTools(server, ctx, {
+    db: env.DB,
+    cache: env.SETTINGS_CACHE,
+    adapter: async () => (await createAuth({ database: env.DB, baseURL: env.BETTER_AUTH_URL, secret: env.BETTER_AUTH_SECRET }).$context).adapter,
+    baseURL: env.BETTER_AUTH_URL,
+  });
   return server;
+}
+
+const acceptBody = z.object({ invitationId: z.string().min(1).max(100) }).strict();
+
+/**
+ * POST /accept-invitation: the invitee accepts, from the signed-in page. It
+ * needs the browser session (not an OAuth token), a request from this site
+ * only, and a verified email that matches the invitation (src/members.ts).
+ */
+async function handleAcceptInvitation(request: Request, makeAuth: () => Auth, origin: string): Promise<Response> {
+  // A cookie is sent with any site's form post, so only this site's pages may call it.
+  // Checked before Better Auth is built: building it starts database work, and a
+  // request that returns before that work ends leaves later requests hanging.
+  if (request.headers.get("origin") !== origin) return Response.json({ message: "Open the invitation link on this site." }, { status: 403 });
+
+  const auth = makeAuth();
+  const { adapter } = await auth.$context;
+  const session = await auth.api.getSession({ headers: request.headers });
+  if (!session) return Response.json({ message: "Sign in first, with the email the invitation was sent to." }, { status: 401 });
+
+  const body = acceptBody.safeParse(await request.json().catch(() => null));
+  if (!body.success) return Response.json({ message: "This invitation link is incomplete. Open the whole link again." }, { status: 400 });
+
+  try {
+    const joined = await acceptInvitation(adapter, session.user, body.data.invitationId);
+    return Response.json({
+      companyName: joined.companyName,
+      role: joined.role,
+      message: `You joined ${joined.companyName} as ${joined.role}. To work there, disconnect Stockroom in your AI assistant, connect again and choose ${joined.companyName}.`,
+    });
+  } catch (error) {
+    if (error instanceof InvitationError) return Response.json({ message: error.message }, { status: error.status });
+    throw error;
+  }
 }
 
 // Created once, when the Worker starts. It holds no request data: it only
@@ -55,6 +99,12 @@ export default {
 
     if (request.method === "GET" && PAGES[url.pathname]) {
       return PAGES[url.pathname]();
+    }
+
+    if (url.pathname === "/accept-invitation") {
+      if (request.method === "GET") return acceptInvitationPage();
+      if (request.method === "POST") return handleAcceptInvitation(request, makeAuth, new URL(env.BETTER_AUTH_URL).origin);
+      return new Response("Method not allowed", { status: 405 });
     }
 
     if (url.pathname === "/mcp") {

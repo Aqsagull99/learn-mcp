@@ -25,6 +25,11 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   list_orders: {},
   get_sales_summary: { group_by: "month" },
   create_order: { customer: "Shop A", items: [{ product: "Green Tea", quantity: 1 }] },
+  list_my_companies: {},
+  get_company_settings: {},
+  update_company_settings: { currency: "PKR", fiscal_year_start_month: 7, sales_threshold: 1000 },
+  invite_member: { email: "someone@example.com" },
+  remove_member: { email: "someone@example.com" },
 };
 
 /** Words a tool input must never use: the company and the person come only from the token. */

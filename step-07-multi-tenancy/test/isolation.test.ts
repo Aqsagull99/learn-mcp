@@ -120,6 +120,8 @@ describe("constraints", () => {
       "0005_connector_role.sql",
       "0006_order_created_by.sql",
       "0007_row_level_security.sql",
+      "0008_company_settings.sql",
+      "0009_settings_no_truncate.sql",
     ]);
   });
 });

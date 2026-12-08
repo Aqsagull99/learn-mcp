@@ -12,6 +12,7 @@
 //
 // Each test also has a positive control (the victim does see its own marker),
 // so a matrix that passes because nothing works at all can't pass.
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Client } from "pg";
 import { withClient } from "../src/db";
@@ -89,6 +90,9 @@ beforeAll(async () => {
   await seedSales(actor);
   victimToken = await connect(v.cookie);
   actorToken = await connect(a.cookie);
+  // The actor (an admin of its own company) tries to remove the victim's admin by email.
+  const victimEmail = await env.DB.prepare('select "email" from "user" where "id" = ?').bind(v.userId).first<string>("email");
+  TOOL_CALLS.remove_member[0].email = victimEmail;
   tables = await withClient(ownerUrl, async (client) =>
     (
       await client.query<{ t: string }>(
@@ -101,8 +105,9 @@ beforeAll(async () => {
 
 describe("data matrix: the database", () => {
   it("finds the company tables to test", () => {
-    // 5 business tables and the 5 tables of the spreadsheet's normalization (step 5).
-    expect(tables).toHaveLength(10);
+    // 5 business tables, the 5 tables of the spreadsheet's normalization (step 5)
+    // and company_settings (step 7).
+    expect(tables).toHaveLength(11);
   });
 
   it("has row-level security enabled and forced on every company table, checking reads and writes", async () => {
@@ -247,6 +252,12 @@ const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
     { group_by: "customer", limit: 24 },
   ],
   create_order: [{ customer: `${MARKER} customer`, items: [{ product: `${MARKER} product`, quantity: 1 }] }],
+  list_my_companies: [{}],
+  get_company_settings: [{}],
+  update_company_settings: [{ currency: "PKR", fiscal_year_start_month: 7, sales_threshold: 5000 }],
+  invite_member: [{ email: "matrix-invitee@example.com" }],
+  // The email is filled in by beforeAll: the victim's admin.
+  remove_member: [{ email: "" }],
 };
 
 describe("data matrix: the tools", () => {
@@ -265,6 +276,9 @@ describe("data matrix: the tools", () => {
           // Its error repeats the name typed in, so check the answer instead:
           // the victim's customer is "not found", like any missing one.
           if (!result.isError || !result.content[0].text.startsWith("No customer called")) leaks.push(`${tool}: ${result.content[0].text}`);
+        } else if (tool === "remove_member" && !result.isError) {
+          // Removing another company's member must fail, with the same reply as for an unknown email.
+          leaks.push(`${tool}: removed a member of another company`);
         } else if (hasMarker(result)) {
           leaks.push(`${tool} ${JSON.stringify(args)}`);
         }
