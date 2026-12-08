@@ -66,43 +66,81 @@ export async function resolveTenant(db: D1Database, claims: TokenClaims, request
   // One query: is this person still in this company, with which role, and on which tier?
   const row = await db
     .prepare(
-      `select m."role" as role, t."tier" as tier
+      `select m."role" as role, t."tier" as tier, t."database_binding" as binding
        from "member" m left join "tenants" t on t."org_id" = m."organizationId"
        where m."userId" = ? and m."organizationId" = ?`,
     )
     .bind(userId, orgId)
-    .first<{ role: string; tier: string | null }>();
+    .first<{ role: string; tier: string | null; binding: string | null }>();
   if (!row) throw new TenantError("You are no longer a member of this company.", 403);
 
   // A user may hold several roles ("member,admin"). Admin wins if any of them is admin.
   const role: Role = row.role.split(",").some((r) => r.trim() === "admin") ? "admin" : "member";
   // No tenants row means the shared tier.
   const tier: Tier = row.tier === "enterprise" ? "enterprise" : "shared";
-  return Object.freeze({ orgId, userId, role, tier, requestId });
+  const ctx: TenantContext = Object.freeze({ orgId, userId, role, tier, requestId });
+  // The binding stays inside this module: tools get the context, never where its data lives.
+  if (tier === "enterprise") dedicatedBinding.set(ctx, row.binding ?? "");
+  return ctx;
+}
+
+// ---------------------------------------------------------------------------
+// The tenant router: the one place that turns a tenant context into a
+// database connection (TENANCY.md, section 3).
+
+/**
+ * Where each enterprise context's data lives, by the Hyperdrive binding name
+ * from the tenants table. A WeakMap keyed by the context itself, so the name
+ * lives only as long as the request, and no tool can read it or change it.
+ */
+const dedicatedBinding = new WeakMap<TenantContext, string>();
+
+/** A dedicated database's binding must look like HYPERDRIVE_ACME. Never the shared one, never anything else on env. */
+const DEDICATED_BINDING = /^HYPERDRIVE_[A-Z0-9_]+$/;
+
+/** For tests only: a context that routes to a given dedicated binding, as resolveTenant() would. */
+export function withDedicatedDatabase(ctx: TenantContext, binding: string): TenantContext {
+  if (ctx.tier !== "enterprise") throw new Error("Only an enterprise company has a dedicated database.");
+  dedicatedBinding.set(ctx, binding);
+  return ctx;
 }
 
 /**
- * The database a company's data lives in. Shared-tier companies use the shared
- * Hyperdrive config, with row-level security. The router for enterprise
- * companies (their own Hyperdrive binding) comes in step 7, instruction 4;
- * until then an enterprise company is refused rather than sent to the shared
- * database by mistake.
+ * The connection string for a company's own database.
+ *
+ * Shared tier: the shared Hyperdrive config, where row-level security keeps
+ * the companies apart. Enterprise tier: the company's own Hyperdrive config,
+ * pointing at its own Neon database (with the same migrations and policies).
+ *
+ * It fails closed: an enterprise company whose binding is missing, malformed
+ * or not configured on this Worker gets an error, never the shared database.
  */
-function connectionFor(ctx: TenantContext): string {
+export function databaseFor(ctx: TenantContext): string {
   if (ctx.tier === "shared") return env.HYPERDRIVE.connectionString;
-  throw new Error("Dedicated databases are not connected yet.");
+
+  const name = dedicatedBinding.get(ctx);
+  if (!name || !DEDICATED_BINDING.test(name)) {
+    throw new Error(`Company ${ctx.orgId} is on the enterprise tier but has no valid database binding.`);
+  }
+  // `env` has no index signature for binding names that come from the database.
+  const binding = (env as unknown as Record<string, unknown>)[name] as Hyperdrive | undefined;
+  if (!binding || typeof binding.connectionString !== "string") {
+    throw new Error(`The database binding ${name} for company ${ctx.orgId} is not configured on this Worker.`);
+  }
+  return binding.connectionString;
 }
 
 /**
  * Runs a tool's queries for the caller's company, in one transaction, on the
- * company's own database. Tools call this; they never see a connection string.
+ * company's own database (shared or dedicated: the tools can't tell). Tools
+ * call this; they never see a connection string or a tier.
  */
 export function forTenant<T>(
   ctx: TenantContext,
   work: (client: Client) => Promise<T>,
   options: { readOnly?: boolean } = {},
 ): Promise<T> {
-  return inTenantTransaction(ctx.orgId, connectionFor(ctx), work, options);
+  return inTenantTransaction(ctx.orgId, databaseFor(ctx), work, options);
 }
 
 /**

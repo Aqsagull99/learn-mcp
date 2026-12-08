@@ -16,21 +16,17 @@ export function registerAccountTools(server: McpServer, ctx: TenantContext, db: 
     {
       title: "Show who I am signed in as",
       description:
-        "Show the Stockroom user ID, company ID, role (admin or member) and plan tier (shared or enterprise) this connection is signed in as. " +
+        "Show the Stockroom user ID, company ID and role (admin or member) this connection is signed in as. " +
         "Use it when the user asks which account or company they are using.",
       inputSchema: z.object({}).strict(),
-      outputSchema: z.object({
-        userId: z.string(),
-        orgId: z.string(),
-        role: z.enum(["admin", "member"]),
-        tier: z.enum(["shared", "enterprise"]),
-      }),
+      outputSchema: z.object({ userId: z.string(), orgId: z.string(), role: z.enum(["admin", "member"]) }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async () => ({
-      content: [{ type: "text", text: `Signed in as user ${ctx.userId}, ${ctx.role} of company ${ctx.orgId} (${ctx.tier} tier).` }],
-      // The request id stays out: it is for logs, not for the model.
-      structuredContent: { userId: ctx.userId, orgId: ctx.orgId, role: ctx.role, tier: ctx.tier },
+      content: [{ type: "text", text: `Signed in as user ${ctx.userId}, ${ctx.role} of company ${ctx.orgId}.` }],
+      // Only who and which company. The request id is for logs, and where the
+      // company's data lives is the tenant module's business, not a tool's.
+      structuredContent: { userId: ctx.userId, orgId: ctx.orgId, role: ctx.role },
     }),
   );
 

@@ -34,8 +34,18 @@
   // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE in .env (git-ignored).
   "hyperdrive": [
     {
+      // The shared database: every shared-tier company, kept apart by row-level security.
       "binding": "HYPERDRIVE",
       "id": "b40c994f12564325bd08ea2e7700e726"
+    },
+    {
+      // A dedicated database for one enterprise company (learn-mcp-step-07-db-acme,
+      // the stockroom_acme database on the step-07 branch, caching OFF). The D1
+      // tenants table names this binding for that company; the tenant router in
+      // src/tenant.ts is the only code that reads it. Locally it comes from
+      // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ACME in .env.
+      "binding": "HYPERDRIVE_ACME",
+      "id": "32e4c1befe904127a7f885f1a00d3464"
     }
   ],
   // Auth data only: users, sessions, companies and roles. In code this is env.DB.

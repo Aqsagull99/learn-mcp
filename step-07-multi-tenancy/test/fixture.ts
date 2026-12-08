@@ -1,4 +1,5 @@
-import { asOwnerFor } from "./test-env";
+import type { Client } from "pg";
+import { asDedicatedOwnerFor, asOwnerFor } from "./test-env";
 
 /**
  * A small, known set of sales for one company, so every answer can be worked
@@ -13,9 +14,12 @@ import { asOwnerFor } from "./test-env";
  * The flat spreadsheet copy has the same sales, but order 3 is one row with
  * lists ("Green Tea, Crisps"), and it gives Shop A the city Islamabad.
  */
-export async function seedSales(orgId: string): Promise<void> {
-  // As the owner, acting as this company (row-level security, migration 0007).
-  await asOwnerFor(orgId, async (client) => {
+export async function seedSales(orgId: string, where: "shared" | "dedicated" = "shared"): Promise<void> {
+  // As the owner, acting as this company (row-level security, migration 0007),
+  // in the shared database or in the enterprise company's own database.
+  const asOwner: (orgId: string, work: (client: Client) => Promise<void>) => Promise<void> =
+    where === "shared" ? asOwnerFor : asDedicatedOwnerFor;
+  await asOwner(orgId, async (client) => {
     await client.query(
       `insert into categories (org_id, category_id, name) values ($1, 1, 'Tea'), ($1, 2, 'Snacks')`,
       [orgId],

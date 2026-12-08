@@ -11,6 +11,9 @@
 //      the connector one for the Worker's HYPERDRIVE binding, and the owner
 //      one for fixtures that set up data, and
 //   4. deletes it when the run ends (test/global-setup.ts).
+// It also makes a second database on the same branch, stockroom_acme, with the
+// same migrations, as the dedicated database of an enterprise-tier company, so
+// the tenant router is tested against real databases too.
 // Old test-run branches left by a crashed run are deleted at the start.
 //
 // It needs .secrets.neon-test (git-ignored) with:
@@ -87,7 +90,33 @@ async function waitUntilReady(connectionString: string): Promise<void> {
  * 0005) with a fresh random password, which the Worker uses as its Hyperdrive
  * connection in tests, exactly as in production.
  */
-type TestDatabase = { branchId: string; ownerUrl: string; connectorUrl: string };
+type TestDatabase = {
+  branchId: string;
+  ownerUrl: string;
+  connectorUrl: string;
+  /** The enterprise company's own database, on the same branch. */
+  dedicatedOwnerUrl: string;
+  dedicatedConnectorUrl: string;
+};
+
+/** The name of the test branch's dedicated database. */
+const DEDICATED_DB = "stockroom_acme";
+
+/** The same connection string, pointing at another database on the same host. */
+function onDatabase(uri: string, database: string): string {
+  const url = new URL(uri);
+  url.pathname = `/${database}`;
+  return url.toString();
+}
+
+/** Migrates both databases and gives the connector role (shared by every database on a branch) a password. */
+async function prepare(branchId: string, ownerUrl: string, dedicatedOwnerUrl: string): Promise<TestDatabase> {
+  await migrate({ connectionString: ownerUrl, dir: "db/migrations", log: () => {} });
+  await migrate({ connectionString: dedicatedOwnerUrl, dir: "db/migrations", log: () => {} });
+  await createMatrixProbe(ownerUrl);
+  const connectorUrl = await connectorOn(ownerUrl);
+  return { branchId, ownerUrl, connectorUrl, dedicatedOwnerUrl, dedicatedConnectorUrl: onDatabase(connectorUrl, DEDICATED_DB) };
+}
 
 async function connectorOn(ownerUrl: string): Promise<string> {
   const password = randomBytes(24).toString("base64url");
@@ -140,16 +169,15 @@ const shared = globalThis as typeof globalThis & { __learnMcpTestDatabase?: Prom
 /**
  * Creates (once per run) the test branch with every migration applied, and
  * returns its owner and connector connection strings. Set TEST_DATABASE_URL
- * (an owner string) yourself to skip the branch and use a database you made.
+ * and TEST_DEDICATED_DATABASE_URL (owner strings, two databases on one Postgres)
+ * yourself to skip the branch and use databases you made.
  */
 export function testDatabase(): Promise<TestDatabase> {
   if (process.env.TEST_DATABASE_URL) {
     const ownerUrl = process.env.TEST_DATABASE_URL;
-    shared.__learnMcpTestDatabase ??= (async () => {
-      await migrate({ connectionString: ownerUrl, dir: "db/migrations", log: () => {} });
-      await createMatrixProbe(ownerUrl);
-      return { branchId: "", ownerUrl, connectorUrl: await connectorOn(ownerUrl) };
-    })();
+    const dedicatedOwnerUrl = process.env.TEST_DEDICATED_DATABASE_URL;
+    if (!dedicatedOwnerUrl) throw new Error("TEST_DATABASE_URL needs TEST_DEDICATED_DATABASE_URL too (the enterprise company's database).");
+    shared.__learnMcpTestDatabase ??= prepare("", ownerUrl, dedicatedOwnerUrl);
     return shared.__learnMcpTestDatabase;
   }
   shared.__learnMcpTestDatabase ??= (async () => {
@@ -174,10 +202,17 @@ export function testDatabase(): Promise<TestDatabase> {
     process.env.TEST_NEON_BRANCH_ID = result.branch.id;
     const ownerUrl = forWorkers(uri);
     await waitUntilReady(ownerUrl);
-    const applied = await migrate({ connectionString: ownerUrl, dir: "db/migrations", log: () => {} });
-    console.log(`Test database: Neon branch ${name}, ${applied.length} migration(s) applied.`);
-    await createMatrixProbe(ownerUrl);
-    return { branchId: result.branch.id, ownerUrl, connectorUrl: await connectorOn(ownerUrl) };
+
+    // The enterprise company's own database, owned by the same owner role.
+    await neon(settings, "POST", `/branches/${result.branch.id}/databases`, {
+      database: { name: DEDICATED_DB, owner_name: decodeURIComponent(new URL(ownerUrl).username) },
+    });
+    const dedicatedOwnerUrl = onDatabase(ownerUrl, DEDICATED_DB);
+    await waitUntilReady(dedicatedOwnerUrl);
+
+    const database = await prepare(result.branch.id, ownerUrl, dedicatedOwnerUrl);
+    console.log(`Test database: Neon branch ${name}, shared and ${DEDICATED_DB} databases migrated.`);
+    return database;
   })();
   return shared.__learnMcpTestDatabase;
 }

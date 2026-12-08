@@ -271,7 +271,9 @@ describe("data matrix: the tools", () => {
       }
     }
     expect(leaks).toEqual([]);
-  });
+    // Many tool calls one after another: about 25 seconds alone, more when every
+    // test file runs at once, so this one test gets more than the 30-second default.
+  }, 60_000);
 
   it("shows each company its own data, through every data tool (positive control)", async () => {
     const own = async (tool: string, args: Record<string, unknown>) => {

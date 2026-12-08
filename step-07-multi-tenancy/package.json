@@ -13,6 +13,7 @@
     "migrate:local": "wrangler d1 migrations apply DB --local",
     "migrate:remote": "wrangler d1 migrations apply DB --remote",
     "db:migrate": "node scripts/migrate.mjs",
+    "db:migrate:all": "node scripts/migrate-all.mjs",
     "db:seed-mine": "node scripts/seed-my-company.mjs",
     "db:connector-password": "node scripts/connector-password.mjs"
   },

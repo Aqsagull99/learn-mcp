@@ -13,11 +13,13 @@ export default defineConfig({
       // Set before the wrangler config is read, so the HYPERDRIVE binding
       // can never fall back to the dev branch's string in .env.
       process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE = database.connectorUrl;
+      process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ACME = database.dedicatedConnectorUrl;
       return {
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
           // The Worker reaches the test branch as the connector role, as in production.
-          hyperdrives: { HYPERDRIVE: database.connectorUrl },
+          // HYPERDRIVE_ACME is the enterprise test company's own database on the same branch.
+          hyperdrives: { HYPERDRIVE: database.connectorUrl, HYPERDRIVE_ACME: database.dedicatedConnectorUrl },
           bindings: {
             // Test-only values. The real secret is never in the project.
             BETTER_AUTH_URL: "http://localhost:8787",
@@ -26,6 +28,7 @@ export default defineConfig({
             // The owner role, for fixtures that add customers and products and
             // for checks of the roles themselves. Tools never see it.
             TEST_OWNER_DATABASE_URL: database.ownerUrl,
+            TEST_DEDICATED_OWNER_DATABASE_URL: database.dedicatedOwnerUrl,
           },
         },
       };
