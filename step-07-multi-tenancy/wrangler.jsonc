@@ -1,0 +1,50 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The Worker's name becomes part of its URL: learn-mcp-step-07.<account>.workers.dev
+  "name": "learn-mcp-step-07",
+  "main": "src/index.ts",
+  // Dates from 2026-08-04 turn Node.js compatibility on by default, so no nodejs_compat flag.
+  // Created on 2026-12-08 (UTC), but the pinned local runtime (same versions as
+  // step 6) supports dates up to 2026-12-04 only, so tests and wrangler dev fail
+  // with a later date.
+  "compatibility_date": "2026-12-04",
+  // Workaround: the MCP SDK imports "zod/v4" and Better Auth imports "zod". In one
+  // bundle, esbuild then forgets to start zod before the MCP SDK uses it, and the
+  // Worker crashes on start ("ZodLazy is not a constructor"). One entry point fixes it.
+  "alias": {
+    "zod/v4": "zod"
+  },
+  "observability": {
+    "enabled": true
+  },
+  // The Worker's public origin. .dev.vars overrides it for local development.
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-07.aqsagull.workers.dev"
+  },
+  // Supplied with "wrangler deploy --secrets-file" the first time, and in .dev.vars locally.
+  // There is no DATABASE_URL: the Worker reaches Neon only through Hyperdrive.
+  "secrets": {
+    "required": ["BETTER_AUTH_SECRET"]
+  },
+  // Neon, through Hyperdrive's connection pool. The config (learn-mcp-step-07-db)
+  // points at the step-07 production branch as the stockroom_connector role,
+  // with query caching OFF: a cache keyed on query text doesn't see which
+  // company the transaction set, so it could hand one company another's rows.
+  // Locally, wrangler dev connects straight to the dev branch instead, from
+  // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE in .env (git-ignored).
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "b40c994f12564325bd08ea2e7700e726"
+    }
+  ],
+  // Auth data only: users, sessions, companies and roles. In code this is env.DB.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learn-mcp-step-07-auth",
+      "database_id": "ec92f458-56e8-4287-a40a-11b9ac572a70",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
