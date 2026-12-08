@@ -5,6 +5,7 @@ import { env } from "cloudflare:workers";
 import { registerAccountTools } from "./account-tools";
 import { createAuth } from "./auth";
 import { type Identity, IdentityError, resolveIdentity } from "./identity";
+import { registerOrderTools } from "./order-tools";
 import { consentPage, selectCompanyPage, signInPage } from "./pages";
 import { registerSalesTools } from "./sales-tools";
 
@@ -25,6 +26,7 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   // Hyperdrive's string reaches a pooled connection as the connector role. It
   // is made for this Worker and works only from inside it.
   registerSalesTools(server, identity, env.HYPERDRIVE.connectionString);
+  registerOrderTools(server, identity, env.HYPERDRIVE.connectionString);
   return server;
 }
 

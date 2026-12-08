@@ -1,0 +1,44 @@
+import { z } from "zod";
+
+/** A value in a result row. Numbers and text only, so the result stays plain JSON. */
+export const cell = z.union([z.string(), z.number(), z.null()]);
+export const rowSchema = z.record(z.string(), cell);
+export type Row = z.infer<typeof rowSchema>;
+
+export const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+
+/** A recoverable error the model can read and act on, instead of a thrown exception. */
+export function toolError(message: string) {
+  return { isError: true, content: [{ type: "text" as const, text: message }] };
+}
+
+/** Runs a database call, turning a failure into an error the model can explain to the user. */
+export async function safely<T>(work: () => Promise<T>) {
+  try {
+    return { ok: true as const, value: await work() };
+  } catch (error) {
+    // The full error goes to the logs; the model gets a short, safe message.
+    console.error(JSON.stringify({ event: "sales_tool_error", message: (error as Error).message }));
+    return { ok: false as const, error: toolError("The sales database didn't answer just now. Try again in a moment.") };
+  }
+}
+
+/** How many parameters a query uses ($1 ... $n). Postgres refuses extra ones. */
+export const parameterCount = (sql: string) => Math.max(0, ...[...sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
+
+/** Rows as a short text table for the model, capped so a reply stays small. */
+export function asText(rows: Row[], cap = 25): string {
+  if (rows.length === 0) return "(no rows)";
+  const shown = rows.slice(0, cap).map((row) => Object.entries(row).map(([k, v]) => `${k}: ${v}`).join(" · "));
+  return shown.map((line) => `- ${line}`).join("\n") + (rows.length > cap ? `\n… and ${rows.length - cap} more` : "");
+}
+
+export const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-03-31.")
+  .refine((value) => !Number.isNaN(Date.parse(value)), "Not a real date.");
+
+/** The error for 'from' after 'to', shared by every tool with a date range. */
+export function dateRangeError(from?: string, to?: string) {
+  return from && to && from > to ? toolError(`'from' (${from}) is after 'to' (${to}). Swap them and try again.`) : null;
+}

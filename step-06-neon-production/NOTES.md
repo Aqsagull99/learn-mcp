@@ -52,6 +52,45 @@ The password is not in the migration, because the migration is committed. `npm r
 - Tests make their own Neon branch, give the connector role a password there, and point the `HYPERDRIVE` binding at it, so the tools run as the same role as in production. Fixtures add data as the owner. 61 tests pass.
 - The `beforeAll` hook in `test/sales.test.ts` once timed out at Vitest's default 10 seconds (sign-up, seed and connect on a cold start), so `hookTimeout` is now 30 seconds, like `testTimeout`.
 
+## List and summary tools
+
+Code: `src/order-tools.ts`. Shared helpers moved from `src/sales-tools.ts` to `src/tool-helpers.ts`.
+
+**`list_orders`**
+- **Input:**
+  - filters: `from`, `to`, `customer`, `product`
+  - `limit`: 1 to 50, default 20
+  - `cursor`: the `nextCursor` from the previous page
+- **Each order:** id, date, customer, city, products with quantities (`Green Tea x2, Crisps x10`) and total.
+- **Customer and product filters:** they match part of the name and ignore case. `%` and `_` typed by the user are matched as plain characters, not as SQL wildcards.
+- **Product filter:** it keeps the whole orders that contain that product, so their totals stay true.
+- **Cursor (keyset) pagination:** the next page starts after the last `(order_date, order_id)` seen, not at `OFFSET n`. It stays fast deep into the list, and an order added between two pages doesn't make another one repeat or go missing.
+- **The cursor itself:** it is an opaque base64url string. A cursor list_orders didn't give out is refused with a recoverable error ("call again without a cursor").
+- **Another company's cursor:** a valid cursor from another company shows nothing, because the company still comes only from the token.
+- **Every page:** it also says how many orders match in all and their revenue, so the model can answer "how many?" without paging through everything.
+
+**`get_sales_summary`**
+- **Input:** `group_by` (`month`, `product` or `customer`), `from`, `to`, and `limit` (1 to 24, default 12).
+- **Reuse:** it runs the same SQL as `answer_business_question` (`monthly_revenue`, `top_products` and `best_customers`), and `average_order_value` for the grand total. The two tools can never disagree on a number.
+- **Limit:**
+  - Months come oldest first, and only the most recent `limit` months are kept.
+  - Products and customers: it asks for `limit + 1` rows, and the extra row only shows that more groups exist (`moreGroups`). It is never returned.
+
+**Keeping replies small**
+- A page is at most 50 orders, one line each, and a summary is at most 24 rows plus one total line.
+- Both tools return the same data as short text and as `structuredContent`.
+- The descriptions tell the model to use `get_sales_summary` for totals instead of paging through every order.
+
+**Tests:** `test/orders.test.ts` covers:
+- paging from page 1 to the last page
+- the exact rows for each filter
+- wildcard characters taken literally
+- a bad cursor, a page over 50 and swapped dates
+- another company seeing nothing, even with a valid cursor
+- every grouping, with its grand total
+
+72 tests pass.
+
 ## Local secret files (all git-ignored)
 
 | File | Holds |

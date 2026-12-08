@@ -5,47 +5,10 @@ import { withClient } from "./db";
 import type { Identity } from "./identity";
 import { COMPARISON_NAMES, COMPARISONS, QUESTION_NAMES, QUESTIONS } from "./questions";
 import { tenantOf } from "./tenant";
-
-/** A value in a result row. Numbers and text only, so the result stays plain JSON. */
-const cell = z.union([z.string(), z.number(), z.null()]);
-const rowSchema = z.record(z.string(), cell);
-type Row = z.infer<typeof rowSchema>;
-
-const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
-
-/** A recoverable error the model can read and act on, instead of a thrown exception. */
-function toolError(message: string) {
-  return { isError: true, content: [{ type: "text" as const, text: message }] };
-}
-
-/** Runs a database call, turning a failure into an error the model can explain to the user. */
-async function safely<T>(work: () => Promise<T>) {
-  try {
-    return { ok: true as const, value: await work() };
-  } catch (error) {
-    // The full error goes to the logs; the model gets a short, safe message.
-    console.error(JSON.stringify({ event: "sales_tool_error", message: (error as Error).message }));
-    return { ok: false as const, error: toolError("The sales database didn't answer just now. Try again in a moment.") };
-  }
-}
-
-/** How many parameters a query uses ($1 ... $n). Postgres refuses extra ones. */
-const parameterCount = (sql: string) => Math.max(0, ...[...sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
-
-/** Rows as a short text table for the model, capped so a reply stays small. */
-function asText(rows: Row[]): string {
-  if (rows.length === 0) return "(no rows)";
-  const shown = rows.slice(0, 25).map((row) => Object.entries(row).map(([k, v]) => `${k}: ${v}`).join(" · "));
-  return shown.map((line) => `- ${line}`).join("\n") + (rows.length > 25 ? `\n… and ${rows.length - 25} more` : "");
-}
+import { asText, dateRangeError, isoDate, parameterCount, READ_ONLY, type Row, rowSchema, safely } from "./tool-helpers";
 
 // The tables describe_schema explains. A fixed list, so it never reaches outside the design.
 const SCHEMA_TABLES = ["customers", "categories", "products", "orders", "order_items"] as const;
-
-const isoDate = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-03-31.")
-  .refine((value) => !Number.isNaN(Date.parse(value)), "Not a real date.");
 
 /**
  * The three read-only sales tools. Every query is fixed SQL in src/questions.ts
@@ -158,7 +121,8 @@ export function registerSalesTools(server: McpServer, identity: Identity, databa
       annotations: READ_ONLY,
     },
     async ({ question, from, to, limit }) => {
-      if (from && to && from > to) return toolError(`'from' (${from}) is after 'to' (${to}). Swap them and try again.`);
+      const rangeError = dateRangeError(from, to);
+      if (rangeError) return rangeError;
 
       const { title, sql } = QUESTIONS[question];
       const values = [orgId, from ?? null, to ?? null, limit].slice(0, parameterCount(sql));

@@ -27,8 +27,8 @@ interface Question {
   sql: string;
 }
 
-// The date filter every question shares. A missing date means "no limit on that side".
-const IN_RANGE = "($2::date is null or o.order_date >= $2::date) and ($3::date is null or o.order_date <= $3::date)";
+// The date filter every question shares (and list_orders too). A missing date means "no limit on that side".
+export const IN_RANGE = "($2::date is null or o.order_date >= $2::date) and ($3::date is null or o.order_date <= $3::date)";
 
 export const QUESTIONS = {
   monthly_revenue: {
