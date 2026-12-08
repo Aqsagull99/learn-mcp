@@ -269,3 +269,9 @@ After the prompts, `pg_stat_activity` on the production branch (read as the owne
 | `.secrets.db-prod` | the production branch's owner and connector strings |
 | `.secrets.step-06` | the production `BETTER_AUTH_SECRET`, for the first deploy |
 | `.secrets.neon-test` | the Neon API key for test branches |
+
+## Reflection
+
+- **What I learned:** I learned how Hyperdrive manages database connections, how to use Neon branches for different environments, and how Row-Level Security protects each company's data. I also learned to build paginated order tools and create orders safely inside transactions.
+- **What was hard, and how I got past it:** Understanding how tenant isolation works with pooled database connections was challenging, especially the difference between `FORCE ROW LEVEL SECURITY` and a role with `BYPASSRLS`. I got past this by studying the database behaviour, testing different cases, and planting bugs to check whether my security tests could catch them.
+- **What I will learn next on my own:** I want to learn more about PostgreSQL security, database transactions, and connection pooling. I also want to understand how to handle duplicate requests and retries safely when creating orders in a production system.
