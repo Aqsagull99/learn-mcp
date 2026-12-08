@@ -136,6 +136,78 @@ The description tells the model to confirm the order with the user first.
 
 79 tests pass.
 
+## Row-level security
+
+**Migration `0007_row_level_security.sql`** covers every table with an `org_id`: the 5 business tables and the 5 staging tables from step 5. On each one it:
+- turns row-level security on with `ENABLE` and `FORCE`
+- adds one policy, `tenant_isolation`, `FOR ALL TO PUBLIC` (every role, every command), with `USING (org_id = current_setting('app.tenant_id', true))` and the same `WITH CHECK`
+
+`current_setting(..., true)` gives null or `''` when no company is set, so a query without a company sees no rows and can write none. It fails closed.
+
+**What I found on Neon.** The owner role `neondb_owner` has `BYPASSRLS` (checked in `pg_roles`). `FORCE` makes the policies apply to a table's owner, but `BYPASSRLS` skips them even then. So on Neon the owner is never limited by the policies. That is one more reason the Worker uses the connector role. The seed script and the test fixtures still set the company exactly like the Worker does, so they would keep working with an owner that has no `BYPASSRLS`.
+
+**`forTenant(ctx, fn)`** in `src/tenant.ts`:
+- **What it runs:** `BEGIN` (`BEGIN READ ONLY` for read tools), then `select set_config('app.tenant_id', $1, true)` with the company from the verified token as a parameter, then the tool's queries, then `COMMIT`. On any error it runs `ROLLBACK`.
+- **Who uses it:** every tool, read and write.
+- **What it replaced:** step 5's direct `withClient` calls, and prompt 5's `withTransaction`.
+- **The only door:** only `src/tenant.ts` calls `withClient` or runs `BEGIN`.
+- **The company setting:** `true` makes it end with the transaction, so a pooled Hyperdrive connection never carries one company into the next request.
+- **Both guards stay:** the tools keep their own `org_id = $1` filters too. Row-level security is the second guard, not the only one.
+
+**Seed script.** `scripts/seed-my-company.mjs`:
+- It used to copy with one `insert ... select ... where org_id = org_demo`, which reads one company and writes another in a single statement. Under the policy that is impossible.
+- It now acts as `org_demo` to read each table (as JSON, so dates don't shift with the time zone), then as the new company to write.
+- Tried on the dev branch with a fake company: all 306 orders and 762 lines copied, with the same dates as the demo. Then I deleted them.
+
+**Gaps row-level security doesn't cover (lesson 19.10):**
+- **"Not found"** is identical for a missing row and another company's row. `create_order`'s customer error was already written that way, and the matrix checks it.
+- **TRUNCATE:** revoked on every table in `public` and `staging`, from `PUBLIC`, the connector and the owner. Checked with `has_table_privilege`.
+- **SECURITY DEFINER functions:** there are none, and `EXECUTE` is revoked from `PUBLIC` on functions in our schemas, now and by default for new ones. The matrix checks that the connector can run no such function outside the system schemas.
+- **Views:** the matrix checks that the connector can read no view that isn't `security_invoker`, and no materialized view. There are none.
+- **Query caching:** Hyperdrive's cache stays off (prompt 3).
+- **Logs and errors:** `safely()` now logs only the error code, constraint and table, never Postgres's message or detail, which can hold row values. The model gets a fixed message.
+
+## Proving it: the data matrix and the query check
+
+**Data matrix** (`test/data-matrix.test.ts`, lesson 19.12):
+- **Two companies:**
+  - a victim, whose every name, email, city and product contains a random marker
+  - an actor, with normal sales, that does the probing
+- **Tables and tools are discovered, not listed by hand:** tables from `information_schema` (every `org_id` column), and tools from `tools/list`. A new table or tool is included automatically. A new tool without matrix arguments fails the test.
+- **Database checks** use a test-only role `matrix_probe` (no `BYPASSRLS`, rights on every table, made only on the throwaway test branch) plus the connector:
+  - row-level security is enabled and forced on every table, with exactly one policy whose `USING` and `WITH CHECK` are the company rule
+  - no rows of another company in any table, and no rows at all with no company set
+  - inserting a row for another company, or moving one's own rows to it, is refused with a row-level security error in every table
+  - the connector can't insert an order or a line for another company
+  - neither role has TRUNCATE, and the connector can reach no SECURITY DEFINER function or unsafe view
+- **Tool checks:**
+  - every tool, with arguments that read as widely as they can, never returns the victim's marker
+  - `create_order` for the victim's customer answers "No customer called ..."
+- **Positive control:** the victim does see its own marker through every data tool and can create an order. A matrix that passes because nothing works can't pass.
+
+**Query check** (`test/query-check.test.ts`):
+- **How it runs:** every tool query is run as `neondb_owner`, which really has `BYPASSRLS` (the test checks that first). It runs for a company with no data, on a branch where other companies have plenty. Each query must come back empty or all zeros.
+- **Completeness:** every exported `*_SQL` query must be checked or exempted with a reason (only the catalog queries and the two inserts, which `WITH CHECK` and the foreign keys guard).
+- **No inline SQL:** a scan of `src/*.ts` fails on any `.query(` with SQL written inline, outside `src/tenant.ts`.
+- **What this needed:** every tool query moved into named, exported constants.
+
+### The planted bugs
+
+Each bug was planted, the two tests run, and the bug removed (the code was restored from a copy).
+
+| Bug | Data matrix | Query check |
+| --- | --- | --- |
+| 1. Policy `WITH CHECK (true)` (in 0007) | **Caught**, 3 tests failed: the policy shape test (`"check": "true"`); the write test (every insert and update failed on NOT NULL or duplicate keys instead of row-level security, so only those constraints stood in the way); and the connector test, where an order for another company was **inserted** (`'ok'`). | not its job |
+| 2. A query outside `forTenant` (the sales tools used `withClient` directly) | **Caught** by the positive control: with no company set, row-level security showed the victim none of its own data (`expected false to be true`). It failed closed, so nothing leaked, but the tool was broken. | not its job |
+| 3. A query with no `org_id` in its WHERE (`select count(*) from customers` in `describe_schema`) | **Not caught**: all 11 tests passed, because row-level security still hid the other companies' rows. | **Caught**: as the bypassing owner, `SCHEMA_COUNTS_SQL` counted 17 customers for a company that has none. |
+
+**Which check catches which bug:**
+- A broken or missing policy, or a write for another company: the data matrix (policy shape and write tests).
+- A tool that doesn't set the company: the data matrix's positive control, because it fails closed.
+- A query that forgot its own company filter: only the query check. Row-level security hides this bug until the day it is switched off or skipped, so the bug can only be seen by looking at the queries themselves, as a role that bypasses the policies.
+
+94 tests pass in 10 files.
+
 ## Local secret files (all git-ignored)
 
 | File | Holds |

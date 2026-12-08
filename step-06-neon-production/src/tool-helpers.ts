@@ -26,8 +26,15 @@ export async function safely<T>(work: () => Promise<T>) {
     return { ok: true as const, value: await work() };
   } catch (error) {
     if (error instanceof ToolInputError) return { ok: false as const, error: toolError(error.message) };
-    // The full error goes to the logs; the model gets a short, safe message.
-    console.error(JSON.stringify({ event: "sales_tool_error", message: (error as Error).message }));
+    // No rows in logs or errors (book lesson 19.10). Postgres puts row values in
+    // an error's detail ("Key (org_id, email)=(...) already exists"), and its
+    // message can quote them too, so the log keeps only what names the problem:
+    // the error code and which constraint or table. The model gets a short,
+    // fixed message with nothing from the database in it.
+    const pgError = error as Error & { code?: string; constraint?: string; table?: string };
+    console.error(
+      JSON.stringify({ event: "sales_tool_error", code: pgError.code ?? "unknown", constraint: pgError.constraint, table: pgError.table }),
+    );
     return { ok: false as const, error: toolError("The sales database didn't answer just now. Try again in a moment.") };
   }
 }

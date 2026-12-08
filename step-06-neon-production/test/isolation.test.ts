@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { withClient } from "../src/db";
 import { QUESTION_NAMES } from "../src/questions";
 import { seedSales } from "./fixture";
-import { ownerUrl } from "./test-env";
+import { asOwnerFor, ownerUrl } from "./test-env";
 import { callTool, companyOf, connect, signUp } from "./oauth";
 
 /** Two people with their own companies, both connected. Sara's company has sales; Ali's has none. */
@@ -76,7 +76,7 @@ describe("the database refuses rows that cross companies", () => {
 
     // Sara's company has customer 1. An order for Ali's company can't point at it,
     // because the foreign key is (org_id, customer_id), not customer_id alone.
-    const error = await withClient(ownerUrl, (client) =>
+    const error = await asOwnerFor(aliCompany, (client) =>
       client
         .query(`insert into orders (org_id, order_id, customer_id, order_date) values ($1, 99, 1, '2026-03-01')`, [aliCompany])
         .then(() => null, (e: Error) => e.message),
@@ -88,7 +88,7 @@ describe("the database refuses rows that cross companies", () => {
 
 describe("constraints", () => {
   const tryInsert = (sql: string, values: unknown[]) =>
-    withClient(ownerUrl, (client) => client.query(sql, values).then(() => "inserted", (e: Error) => e.message));
+    asOwnerFor(values[0] as string, (client) => client.query(sql, values).then(() => "inserted", (e: Error) => e.message));
 
   it("refuses a quantity of zero and a negative price", async () => {
     const { sara } = await twoUsers();
@@ -119,6 +119,7 @@ describe("constraints", () => {
       "0004_third_normal_form.sql",
       "0005_connector_role.sql",
       "0006_order_created_by.sql",
+      "0007_row_level_security.sql",
     ]);
   });
 });

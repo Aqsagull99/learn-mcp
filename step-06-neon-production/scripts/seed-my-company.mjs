@@ -35,18 +35,19 @@ if (!connectionString) {
   process.exit(1);
 }
 
-// Parents before children, so every foreign key finds its row. Each statement
-// copies the demo rows with only org_id changed; the ids stay the same, which
-// is fine because every key includes the company.
-const COPIES = [
-  ["categories", "insert into public.categories (org_id, category_id, name) select $1, category_id, name from public.categories where org_id = $2 on conflict do nothing"],
-  ["customers", "insert into public.customers (org_id, customer_id, name, email, city) select $1, customer_id, name, email, city from public.customers where org_id = $2 on conflict do nothing"],
-  ["products", "insert into public.products (org_id, product_id, category_id, name, list_price) select $1, product_id, category_id, name, list_price from public.products where org_id = $2 on conflict do nothing"],
-  ["orders", "insert into public.orders (org_id, order_id, customer_id, order_date) select $1, order_id, customer_id, order_date from public.orders where org_id = $2 on conflict do nothing"],
-  ["order_items", "insert into public.order_items (org_id, order_id, line_no, product_id, quantity, unit_price) select $1, order_id, line_no, product_id, quantity, unit_price from public.order_items where org_id = $2 on conflict do nothing"],
+// Parents before children, so every foreign key finds its row. The rows are
+// copied with only org_id changed; the ids stay the same, which is fine
+// because every key includes the company. Fixed table names, never input.
+const TABLES = ["public.categories", "public.customers", "public.products", "public.orders", "public.order_items",
   // The flat spreadsheet too, so compare_designs can show your company the anomalies.
-  ["staging.flat_sales", "insert into staging.flat_sales select $1, order_id, line_no, order_date, customer_name, customer_email, customer_city, product_name, product_category, quantity, unit_price from staging.flat_sales where org_id = $2 on conflict do nothing"],
-];
+  "staging.flat_sales"];
+
+// Row-level security (migration 0007) shows a transaction only the company in
+// app.tenant_id, and lets it write only that company's rows. The owner role
+// on Neon happens to have BYPASSRLS, but this script doesn't count on it: it
+// acts as one company at a time, exactly like the Worker, with the same
+// set_config(..., true) call.
+const actAs = (client, company) => client.query("select set_config('app.tenant_id', $1, true)", [company]);
 
 const client = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000 });
 client.on("error", (error) => console.error(`Database connection error: ${error.message}`));
@@ -55,8 +56,18 @@ await client.connect();
 try {
   // All or nothing: a failure halfway leaves your company exactly as it was.
   await client.query("begin");
-  for (const [table, sql] of COPIES) {
-    const { rowCount } = await client.query(sql, [orgId, DEMO]);
+  for (const table of TABLES) {
+    // Read as the demo company...
+    await actAs(client, DEMO);
+    // to_jsonb lets Postgres write the values (dates stay '2026-01-10', not a
+    // JavaScript Date shifted by your time zone).
+    const { rows } = await client.query(`select to_jsonb(t) as row from ${table} as t where org_id = $1`, [DEMO]);
+    // ...and write as yours. jsonb_populate_recordset turns the rows back into the table's own row type.
+    await actAs(client, orgId);
+    const { rowCount } = await client.query(
+      `insert into ${table} select * from jsonb_populate_recordset(null::${table}, $1::jsonb) on conflict do nothing`,
+      [JSON.stringify(rows.map(({ row }) => ({ ...row, org_id: orgId })))],
+    );
     console.log(`${table}: ${rowCount} row(s) copied`);
   }
   await client.query("commit");

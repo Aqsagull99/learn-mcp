@@ -1,8 +1,9 @@
 import { Client } from "pg";
 
 /**
- * The only file that talks to the Postgres driver. Tools call withClient()
- * and never import "pg" themselves.
+ * The only file that talks to the Postgres driver. Only the tenant module
+ * (src/tenant.ts) calls withClient(): tools run their queries through
+ * forTenant(), which wraps this in a transaction with the company set.
  *
  * In the Worker the connection string is env.HYPERDRIVE.connectionString.
  * Opening a Client then reaches Hyperdrive, close to the Worker, which hands
@@ -47,27 +48,4 @@ export async function withClient<T>(connectionString: string, work: (client: Cli
       console.error(JSON.stringify({ event: "db_close_error", message: error.message }));
     });
   }
-}
-
-/**
- * Runs work inside one transaction: BEGIN, the work, COMMIT. If anything in
- * the work throws, ROLLBACK undoes every statement it ran, so a write is all
- * or nothing (an order is never saved without its lines). Through Hyperdrive
- * the whole transaction runs on one pooled connection.
- */
-export async function withTransaction<T>(connectionString: string, work: (client: Client) => Promise<T>): Promise<T> {
-  return withClient(connectionString, async (client) => {
-    await client.query("begin");
-    try {
-      const result = await work(client);
-      await client.query("commit");
-      return result;
-    } catch (error) {
-      // If the connection itself broke, Postgres rolls back on its own; only log a failed ROLLBACK.
-      await client.query("rollback").catch((rollbackError: Error) => {
-        console.error(JSON.stringify({ event: "db_rollback_error", message: rollbackError.message }));
-      });
-      throw error;
-    }
-  });
 }

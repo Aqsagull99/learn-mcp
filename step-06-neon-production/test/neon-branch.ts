@@ -105,6 +105,33 @@ async function connectorOn(ownerUrl: string): Promise<string> {
   return url.toString();
 }
 
+/**
+ * A test-only role for the data matrix (test/data-matrix.test.ts), made on the
+ * throwaway test branch and never in a migration. It may read and write every
+ * company table, but has no BYPASSRLS, so row-level security is the only thing
+ * between it and another company's rows: exactly what the matrix must test.
+ * (Neon's owner role has BYPASSRLS, and the connector role may only insert
+ * orders, so neither can probe every table.) The owner may SET ROLE to it.
+ */
+async function createMatrixProbe(ownerUrl: string): Promise<void> {
+  const client = new pg.Client({ connectionString: ownerUrl });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    await client.query(`
+      do $$ begin
+        if not exists (select 1 from pg_roles where rolname = 'matrix_probe') then
+          create role matrix_probe nologin nobypassrls;
+        end if;
+      end $$;
+      grant usage on schema public, staging to matrix_probe;
+      grant select, insert, update, delete on all tables in schema public, staging to matrix_probe;
+      grant matrix_probe to current_user;`);
+  } finally {
+    await client.end();
+  }
+}
+
 // Vitest may load this file more than once in one run (once per test pool),
 // and each copy of the module has its own variables. globalThis is shared by
 // all of them, so the branch is still created only once.
@@ -120,6 +147,7 @@ export function testDatabase(): Promise<TestDatabase> {
     const ownerUrl = process.env.TEST_DATABASE_URL;
     shared.__learnMcpTestDatabase ??= (async () => {
       await migrate({ connectionString: ownerUrl, dir: "db/migrations", log: () => {} });
+      await createMatrixProbe(ownerUrl);
       return { branchId: "", ownerUrl, connectorUrl: await connectorOn(ownerUrl) };
     })();
     return shared.__learnMcpTestDatabase;
@@ -148,6 +176,7 @@ export function testDatabase(): Promise<TestDatabase> {
     await waitUntilReady(ownerUrl);
     const applied = await migrate({ connectionString: ownerUrl, dir: "db/migrations", log: () => {} });
     console.log(`Test database: Neon branch ${name}, ${applied.length} migration(s) applied.`);
+    await createMatrixProbe(ownerUrl);
     return { branchId: result.branch.id, ownerUrl, connectorUrl: await connectorOn(ownerUrl) };
   })();
   return shared.__learnMcpTestDatabase;

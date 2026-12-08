@@ -1,10 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { Client } from "pg";
 import { z } from "zod";
-import { withClient, withTransaction } from "./db";
 import type { Identity } from "./identity";
 import { IN_RANGE, QUESTIONS } from "./questions";
-import { tenantOf } from "./tenant";
+import { forTenant, tenantContext } from "./tenant";
 import { dateRangeError, isoDate, READ_ONLY, type Row, rowSchema, safely, ToolInputError, toolError } from "./tool-helpers";
 
 /*
@@ -43,7 +42,7 @@ const ORDER_FILTER = `
  * new one arrives between pages. $8 is the page size plus one, to learn
  * whether another page exists without counting.
  */
-const LIST_ORDERS_SQL = `
+export const LIST_ORDERS_SQL = `
   select o.order_id,
          o.order_date::text as order_date,
          cu.name as customer,
@@ -61,7 +60,7 @@ const LIST_ORDERS_SQL = `
   limit $8`;
 
 /** How many orders match the filters in all, and their revenue: one line, whatever the page. */
-const MATCHING_TOTALS_SQL = `
+export const MATCHING_TOTALS_SQL = `
   select count(*)::int as orders, coalesce(round(sum(order_total), 2), 0)::float8 as revenue
   from (
     select sum(oi.quantity * oi.unit_price) as order_total
@@ -158,6 +157,40 @@ const createdOrderSchema = z.object({
   total: z.number(),
 });
 
+/** A customer by email or exact name, ignoring case. $1 company, $2 the name or email. */
+export const FIND_CUSTOMER_SQL = `
+  select customer_id, name
+  from customers
+  where org_id = $1 and (lower(email) = lower($2) or lower(name) = lower($2))
+  order by customer_id
+  limit 3`;
+
+/** Products by exact name, ignoring case, with their price now. $1 company, $2 lower-case names. */
+export const FIND_PRODUCTS_SQL = `
+  select lower(name) as key, product_id, name, list_price::float8 as list_price
+  from products
+  where org_id = $1 and lower(name) = any($2::text[])`;
+
+/** The order row. $1 company, $2 customer, $3 date, $4 the user who records it. */
+export const INSERT_ORDER_SQL = `
+  insert into orders (org_id, customer_id, order_date, created_by)
+  values ($1, $2, $3::date, $4)
+  returning order_id`;
+
+/**
+ * All the lines in one statement. unit_price is copied from list_price on
+ * purpose (step 5): the order keeps the price it was sold at, even if the list
+ * price changes later. It is read inside the same statement, so the line gets
+ * the price as it is at this moment. $1 company, $2 order, $3 line numbers,
+ * $4 product ids, $5 quantities.
+ */
+export const INSERT_ORDER_ITEMS_SQL = `
+  insert into order_items (org_id, order_id, line_no, product_id, quantity, unit_price)
+  select $1, $2, line.line_no, p.product_id, line.quantity, p.list_price
+  from unnest($3::int[], $4::int[], $5::int[]) as line(line_no, product_id, quantity)
+  join products p on p.org_id = $1 and p.product_id = line.product_id
+  returning line_no, unit_price::float8 as unit_price`;
+
 /**
  * The customer by email or by exact name (ignoring case), in the caller's
  * company only. "Not found" reads the same whether the customer doesn't exist
@@ -165,14 +198,7 @@ const createdOrderSchema = z.object({
  * company's customers (book lesson 19.10).
  */
 async function findCustomer(client: Client, orgId: string, text: string) {
-  const { rows } = await client.query<{ customer_id: number; name: string }>(
-    `select customer_id, name
-     from customers
-     where org_id = $1 and (lower(email) = lower($2) or lower(name) = lower($2))
-     order by customer_id
-     limit 3`,
-    [orgId, text],
-  );
+  const { rows } = await client.query<{ customer_id: number; name: string }>(FIND_CUSTOMER_SQL, [orgId, text]);
   if (rows.length === 0) {
     throw new ToolInputError(
       `No customer called '${text}' in your company. Check the exact name with list_orders or get_sales_summary (group_by: customer), or use the customer's email.`,
@@ -185,9 +211,11 @@ async function findCustomer(client: Client, orgId: string, text: string) {
 }
 
 export function registerOrderTools(server: McpServer, identity: Identity, connectionString: string): void {
-  const { orgId } = tenantOf(identity);
+  const ctx = tenantContext(identity, connectionString);
+  const { orgId } = ctx;
   const { userId } = identity;
-  const run = <T>(work: (client: Client) => Promise<T>) => withClient(connectionString, work);
+  // Read tools run in a READ ONLY transaction with the company set; create_order in a writable one.
+  const run = <T>(work: (client: Client) => Promise<T>) => forTenant(ctx, work, { readOnly: true });
 
   server.registerTool(
     "list_orders",
@@ -326,15 +354,13 @@ export function registerOrderTools(server: McpServer, identity: Identity, connec
       const orderDate = new Date().toISOString().slice(0, 10);
 
       const result = await safely(() =>
-        // One transaction: if any step fails, nothing from this order is kept.
-        withTransaction(connectionString, async (client) => {
+        // One transaction, with the company set: if any step fails, nothing from this order is kept.
+        forTenant(ctx, async (client) => {
           const buyer = await findCustomer(client, orgId, customer);
 
           // Every product at once, in the caller's company only, with its price now.
           const { rows: products } = await client.query<{ key: string; product_id: number; name: string; list_price: number }>(
-            `select lower(name) as key, product_id, name, list_price::float8 as list_price
-             from products
-             where org_id = $1 and lower(name) = any($2::text[])`,
+            FIND_PRODUCTS_SQL,
             [orgId, items.map((item) => item.product.toLowerCase())],
           );
           const byName = new Map(products.map((p) => [p.key, p]));
@@ -345,27 +371,17 @@ export function registerOrderTools(server: McpServer, identity: Identity, connec
             );
           }
 
-          const { rows: created } = await client.query<{ order_id: number }>(
-            `insert into orders (org_id, customer_id, order_date, created_by)
-             values ($1, $2, $3::date, $4)
-             returning order_id`,
-            [orgId, buyer.customer_id, orderDate, userId],
-          );
+          const { rows: created } = await client.query<{ order_id: number }>(INSERT_ORDER_SQL, [orgId, buyer.customer_id, orderDate, userId]);
           const orderId = created[0].order_id;
 
-          // unit_price is copied from list_price on purpose (step 5): the order
-          // keeps the price it was sold at, even if the list price changes later.
-          // It is read inside the same statement, so the line gets the price as
-          // it is at this moment.
           const lines = items.map((item, index) => ({ line_no: index + 1, product: byName.get(item.product.toLowerCase())!, quantity: item.quantity }));
-          const { rows: inserted } = await client.query<{ line_no: number; unit_price: number }>(
-            `insert into order_items (org_id, order_id, line_no, product_id, quantity, unit_price)
-             select $1, $2, line.line_no, p.product_id, line.quantity, p.list_price
-             from unnest($3::int[], $4::int[], $5::int[]) as line(line_no, product_id, quantity)
-             join products p on p.org_id = $1 and p.product_id = line.product_id
-             returning line_no, unit_price::float8 as unit_price`,
-            [orgId, orderId, lines.map((l) => l.line_no), lines.map((l) => l.product.product_id), lines.map((l) => l.quantity)],
-          );
+          const { rows: inserted } = await client.query<{ line_no: number; unit_price: number }>(INSERT_ORDER_ITEMS_SQL, [
+            orgId,
+            orderId,
+            lines.map((l) => l.line_no),
+            lines.map((l) => l.product.product_id),
+            lines.map((l) => l.quantity),
+          ]);
           // A product removed between the two statements would drop its line silently: refuse
           // the whole order instead (throwing rolls back the order row too).
           if (inserted.length !== lines.length) {

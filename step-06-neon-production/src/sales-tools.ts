@@ -1,23 +1,53 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { Client } from "pg";
 import { z } from "zod";
-import { withClient } from "./db";
 import type { Identity } from "./identity";
 import { COMPARISON_NAMES, COMPARISONS, QUESTION_NAMES, QUESTIONS } from "./questions";
-import { tenantOf } from "./tenant";
+import { forTenant, tenantContext } from "./tenant";
 import { asText, dateRangeError, isoDate, parameterCount, READ_ONLY, type Row, rowSchema, safely } from "./tool-helpers";
 
 // The tables describe_schema explains. A fixed list, so it never reaches outside the design.
 const SCHEMA_TABLES = ["customers", "categories", "products", "orders", "order_items"] as const;
 
+// describe_schema's queries. Exported, like every query a tool runs, so
+// test/query-check.test.ts can run each one as a role that skips row-level
+// security and prove its own org_id filter is there.
+
+/** The design itself (no company rows): columns of the five tables. $1 the table names. */
+export const SCHEMA_COLUMNS_SQL = `
+  select table_name,
+         column_name || ' ' || data_type || case when is_nullable = 'NO' then ' not null' else '' end as column
+  from information_schema.columns
+  where table_schema = 'public' and table_name = any($1::text[])
+  order by table_name, ordinal_position`;
+
+/** The design itself (no company rows): keys and checks of the five tables. $1 the table names. */
+export const SCHEMA_CONSTRAINTS_SQL = `
+  select rel.relname as table_name, pg_get_constraintdef(con.oid) as definition
+  from pg_constraint con
+  join pg_class rel     on rel.oid = con.conrelid
+  join pg_namespace nsp on nsp.oid = rel.relnamespace
+  where nsp.nspname = 'public' and rel.relname = any($1::text[]) and con.contype in ('p', 'f', 'u', 'c')
+  order by rel.relname, con.contype desc, con.conname`;
+
+/** Row counts for the caller's company. One fixed statement: table names are never built from input. $1 company. */
+export const SCHEMA_COUNTS_SQL = `
+  select (select count(*) from customers   where org_id = $1)::int as customers,
+         (select count(*) from categories  where org_id = $1)::int as categories,
+         (select count(*) from products    where org_id = $1)::int as products,
+         (select count(*) from orders      where org_id = $1)::int as orders,
+         (select count(*) from order_items where org_id = $1)::int as order_items`;
+
 /**
  * The three read-only sales tools. Every query is fixed SQL in src/questions.ts
  * or here, filtered by the caller's company, which comes from the verified
- * token. No tool takes a company id, and none accepts SQL.
+ * token. No tool takes a company id, and none accepts SQL. Each runs through
+ * forTenant(), so row-level security filters it a second time.
  */
-export function registerSalesTools(server: McpServer, identity: Identity, databaseUrl: string): void {
-  const { orgId } = tenantOf(identity);
-  const run = <T>(work: (client: Client) => Promise<T>) => withClient(databaseUrl, work);
+export function registerSalesTools(server: McpServer, identity: Identity, connectionString: string): void {
+  const ctx = tenantContext(identity, connectionString);
+  const { orgId } = ctx;
+  const run = <T>(work: (client: Client) => Promise<T>) => forTenant(ctx, work, { readOnly: true });
 
   server.registerTool(
     "describe_schema",
@@ -44,32 +74,9 @@ export function registerSalesTools(server: McpServer, identity: Identity, databa
     async () => {
       const result = await safely(() =>
         run(async (client) => {
-          const columns = await client.query<{ table_name: string; column: string }>(
-            `select table_name,
-                    column_name || ' ' || data_type || case when is_nullable = 'NO' then ' not null' else '' end as column
-             from information_schema.columns
-             where table_schema = 'public' and table_name = any($1::text[])
-             order by table_name, ordinal_position`,
-            [SCHEMA_TABLES],
-          );
-          const constraints = await client.query<{ table_name: string; definition: string }>(
-            `select rel.relname as table_name, pg_get_constraintdef(con.oid) as definition
-             from pg_constraint con
-             join pg_class rel     on rel.oid = con.conrelid
-             join pg_namespace nsp on nsp.oid = rel.relnamespace
-             where nsp.nspname = 'public' and rel.relname = any($1::text[]) and con.contype in ('p', 'f', 'u', 'c')
-             order by rel.relname, con.contype desc, con.conname`,
-            [SCHEMA_TABLES],
-          );
-          // One fixed statement with the company as its only parameter. Table names are never built from input.
-          const counts = await client.query<Record<(typeof SCHEMA_TABLES)[number], number>>(
-            `select (select count(*) from customers   where org_id = $1)::int as customers,
-                    (select count(*) from categories  where org_id = $1)::int as categories,
-                    (select count(*) from products    where org_id = $1)::int as products,
-                    (select count(*) from orders      where org_id = $1)::int as orders,
-                    (select count(*) from order_items where org_id = $1)::int as order_items`,
-            [orgId],
-          );
+          const columns = await client.query<{ table_name: string; column: string }>(SCHEMA_COLUMNS_SQL, [SCHEMA_TABLES]);
+          const constraints = await client.query<{ table_name: string; definition: string }>(SCHEMA_CONSTRAINTS_SQL, [SCHEMA_TABLES]);
+          const counts = await client.query<Record<(typeof SCHEMA_TABLES)[number], number>>(SCHEMA_COUNTS_SQL, [orgId]);
           return SCHEMA_TABLES.map((table) => ({
             table,
             columns: columns.rows.filter((r) => r.table_name === table).map((r) => r.column),

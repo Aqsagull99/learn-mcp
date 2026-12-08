@@ -1,5 +1,4 @@
-import { ownerUrl } from "./test-env";
-import { withClient } from "../src/db";
+import { asOwnerFor } from "./test-env";
 
 /**
  * A small, known set of sales for one company, so every answer can be worked
@@ -15,8 +14,8 @@ import { withClient } from "../src/db";
  * lists ("Green Tea, Crisps"), and it gives Shop A the city Islamabad.
  */
 export async function seedSales(orgId: string): Promise<void> {
-  await withClient(ownerUrl, async (client) => {
-    await client.query("begin");
+  // As the owner, acting as this company (row-level security, migration 0007).
+  await asOwnerFor(orgId, async (client) => {
     await client.query(
       `insert into categories (org_id, category_id, name) values ($1, 1, 'Tea'), ($1, 2, 'Snacks')`,
       [orgId],
@@ -52,6 +51,5 @@ export async function seedSales(orgId: string): Promise<void> {
          ($1, 3, 1, '2026-02-05', 'Shop A', 'a@shop.example', 'Islamabad', 'Green Tea, Crisps', 'Tea, Snacks', '1, 5', '700.00, 100.00')`,
       [orgId],
     );
-    await client.query("commit");
   });
 }

@@ -1,8 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { withClient, withTransaction } from "../src/db";
 import { seedSales } from "./fixture";
 import { callTool, companyOf, connect, mcp, signUp } from "./oauth";
-import { ownerUrl } from "./test-env";
+import { asOwnerFor } from "./test-env";
 
 // The fixture's catalog: Green Tea 700, Black Tea 500, Crisps 100, Cake 300;
 // customers Shop A (a@shop.example) and Shop B (b@shop.example); orders 1 to 3.
@@ -21,9 +20,9 @@ beforeAll(async () => {
 
 const create = (args: Record<string, unknown>, as = token) => callTool(as, "create_order", args);
 
-/** Reads as the owner, straight from the database, not through the tools. */
+/** Reads as the owner (acting as the company), straight from the database, not through the tools. */
 const query = <T>(sql: string, values: unknown[]) =>
-  withClient(ownerUrl, async (client) => (await client.query(sql, values)).rows as T[]);
+  asOwnerFor(company, async (client) => (await client.query(sql, values)).rows as T[]);
 const orderCount = async () => (await query<{ n: number }>("select count(*)::int as n from orders where org_id = $1", [company]))[0].n;
 
 describe("create_order", () => {
@@ -126,10 +125,10 @@ describe("create_order", () => {
   });
 });
 
-describe("withTransaction", () => {
+describe("forTenant", () => {
   it("rolls back the order if a later statement fails", async () => {
     const before = await orderCount();
-    const outcome = await withTransaction(ownerUrl, async (client) => {
+    const outcome = await asOwnerFor(company, async (client) => {
       await client.query("insert into orders (org_id, customer_id, order_date) values ($1, 1, '2026-03-01')", [company]);
       // A line for a product that doesn't exist breaks the foreign key.
       await client.query(
