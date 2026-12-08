@@ -2,8 +2,11 @@
 // signed-in account sees data when Claude or ChatGPT calls the tools.
 //
 // Usage:
-//   npm run db:seed-mine -- <yourOrgId>                    into the database in .dev.vars
-//   npm run db:seed-mine -- <yourOrgId> .secrets.step-06   into another database
+//   npm run db:seed-mine -- <yourOrgId>                    into the dev branch (.secrets.db-dev)
+//   npm run db:seed-mine -- <yourOrgId> .secrets.db-prod   into the production branch
+//
+// It runs as the owner role (OWNER_DATABASE_URL), because the Worker's
+// connector role may only add orders, not customers or products.
 //
 // Find your company id with the who_am_i tool once you are signed in to this
 // step's server. The id is typed here by you, on your machine. No MCP tool
@@ -16,7 +19,7 @@ import { parseEnv } from "node:util";
 import pg from "pg";
 
 const DEMO = "org_demo";
-const [orgId, envFile = ".dev.vars"] = process.argv.slice(2);
+const [orgId, envFile = ".secrets.db-dev"] = process.argv.slice(2);
 
 if (!orgId || !/^[A-Za-z0-9_-]{6,64}$/.test(orgId) || orgId === DEMO) {
   console.error("Give your company id (from who_am_i), for example: npm run db:seed-mine -- AbC123xyz");
@@ -26,9 +29,9 @@ if (!existsSync(envFile)) {
   console.error(`${envFile} not found.`);
   process.exit(1);
 }
-const connectionString = parseEnv(readFileSync(envFile, "utf8")).DATABASE_URL;
+const connectionString = parseEnv(readFileSync(envFile, "utf8")).OWNER_DATABASE_URL;
 if (!connectionString) {
-  console.error(`DATABASE_URL is missing in ${envFile}.`);
+  console.error(`OWNER_DATABASE_URL is missing in ${envFile}.`);
   process.exit(1);
 }
 

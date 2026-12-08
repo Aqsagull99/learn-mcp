@@ -21,11 +21,22 @@
     "BETTER_AUTH_URL": "https://learn-mcp-step-06.aqsagull.workers.dev"
   },
   // Supplied with "wrangler deploy --secrets-file" the first time, and in .dev.vars locally.
-  // DATABASE_URL is the Neon connection string for this step's own branch (step-06).
-  // It holds a password, so it is a secret, never a var in this file.
+  // There is no DATABASE_URL: the Worker reaches Neon only through Hyperdrive.
   "secrets": {
-    "required": ["BETTER_AUTH_SECRET", "DATABASE_URL"]
+    "required": ["BETTER_AUTH_SECRET"]
   },
+  // Neon, through Hyperdrive's connection pool. The config (learn-mcp-step-06-db)
+  // points at the step-06 production branch as the stockroom_connector role,
+  // with query caching OFF: a cache keyed on query text doesn't see which
+  // company the transaction set, so it could hand one company another's rows.
+  // Locally, wrangler dev connects straight to the dev branch instead, from
+  // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE in .env (git-ignored).
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "e57fc8f453184c95987811ef11a05951"
+    }
+  ],
   // Auth data only: users, sessions, companies and roles. In code this is env.DB.
   "d1_databases": [
     {

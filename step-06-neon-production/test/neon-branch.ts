@@ -7,7 +7,9 @@
 //   1. creates a branch "test-run-<time>" from the project's default branch
 //      (production, which has no tables), with an expiry of one hour,
 //   2. runs every migration on it, which also proves they work on a fresh branch,
-//   3. hands its connection string to the tests, and
+//   3. gives the connector role a password, and hands the tests two strings:
+//      the connector one for the Worker's HYPERDRIVE binding, and the owner
+//      one for fixtures that set up data, and
 //   4. deletes it when the run ends (test/global-setup.ts).
 // Old test-run branches left by a crashed run are deleted at the start.
 //
@@ -15,6 +17,7 @@
 //   NEON_API_KEY=...       a Neon API key (Account settings > API keys)
 //   NEON_PROJECT_ID=...    the project id (Settings in the Neon console)
 
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import pg from "pg";
@@ -79,7 +82,28 @@ async function waitUntilReady(connectionString: string): Promise<void> {
   }
 }
 
-type TestDatabase = { branchId: string; connectionString: string };
+/**
+ * The owner role on the branch, and the connector role (created by migration
+ * 0005) with a fresh random password, which the Worker uses as its Hyperdrive
+ * connection in tests, exactly as in production.
+ */
+type TestDatabase = { branchId: string; ownerUrl: string; connectorUrl: string };
+
+async function connectorOn(ownerUrl: string): Promise<string> {
+  const password = randomBytes(24).toString("base64url");
+  const client = new pg.Client({ connectionString: ownerUrl });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    await client.query(`alter role stockroom_connector with password ${client.escapeLiteral(password)}`);
+  } finally {
+    await client.end();
+  }
+  const url = new URL(ownerUrl);
+  url.username = "stockroom_connector";
+  url.password = password;
+  return url.toString();
+}
 
 // Vitest may load this file more than once in one run (once per test pool),
 // and each copy of the module has its own variables. globalThis is shared by
@@ -88,12 +112,17 @@ const shared = globalThis as typeof globalThis & { __learnMcpTestDatabase?: Prom
 
 /**
  * Creates (once per run) the test branch with every migration applied, and
- * returns its connection string. Set TEST_DATABASE_URL yourself to skip this
- * and use a database you made.
+ * returns its owner and connector connection strings. Set TEST_DATABASE_URL
+ * (an owner string) yourself to skip the branch and use a database you made.
  */
 export function testDatabase(): Promise<TestDatabase> {
   if (process.env.TEST_DATABASE_URL) {
-    return Promise.resolve({ branchId: "", connectionString: process.env.TEST_DATABASE_URL });
+    const ownerUrl = process.env.TEST_DATABASE_URL;
+    shared.__learnMcpTestDatabase ??= (async () => {
+      await migrate({ connectionString: ownerUrl, dir: "db/migrations", log: () => {} });
+      return { branchId: "", ownerUrl, connectorUrl: await connectorOn(ownerUrl) };
+    })();
+    return shared.__learnMcpTestDatabase;
   }
   shared.__learnMcpTestDatabase ??= (async () => {
     const settings = readSettings();
@@ -115,11 +144,11 @@ export function testDatabase(): Promise<TestDatabase> {
 
     // Remembered for test/global-setup.ts, which deletes the branch at the end.
     process.env.TEST_NEON_BRANCH_ID = result.branch.id;
-    const connectionString = forWorkers(uri);
-    await waitUntilReady(connectionString);
-    const applied = await migrate({ connectionString, dir: "db/migrations", log: () => {} });
+    const ownerUrl = forWorkers(uri);
+    await waitUntilReady(ownerUrl);
+    const applied = await migrate({ connectionString: ownerUrl, dir: "db/migrations", log: () => {} });
     console.log(`Test database: Neon branch ${name}, ${applied.length} migration(s) applied.`);
-    return { branchId: result.branch.id, connectionString };
+    return { branchId: result.branch.id, ownerUrl, connectorUrl: await connectorOn(ownerUrl) };
   })();
   return shared.__learnMcpTestDatabase;
 }

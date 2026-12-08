@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { ownerUrl } from "./test-env";
 import { withClient } from "../src/db";
 
 /**
@@ -15,7 +15,7 @@ import { withClient } from "../src/db";
  * lists ("Green Tea, Crisps"), and it gives Shop A the city Islamabad.
  */
 export async function seedSales(orgId: string): Promise<void> {
-  await withClient(env.DATABASE_URL, async (client) => {
+  await withClient(ownerUrl, async (client) => {
     await client.query("begin");
     await client.query(
       `insert into categories (org_id, category_id, name) values ($1, 1, 'Tea'), ($1, 2, 'Snacks')`,

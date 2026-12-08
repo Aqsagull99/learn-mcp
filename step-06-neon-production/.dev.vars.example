@@ -2,7 +2,16 @@
 # Generate one: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 BETTER_AUTH_SECRET=replace-me-with-your-own-random-value
 BETTER_AUTH_URL=http://localhost:8787
-# The Neon connection string of your dev branch (step-06-dev), from Connect in the Neon console.
-# Local runs and "npm run db:migrate" use it. Never paste it into a chat or commit it.
-# Use sslmode=verify-full and delete "&channel_binding=require": pg can't do channel binding inside a Worker.
-DATABASE_URL=postgresql://user:password@your-endpoint.region.aws.neon.tech/neondb?sslmode=verify-full
+
+# The Worker has no DATABASE_URL: it reaches Neon only through the HYPERDRIVE binding.
+# This step keeps its database strings in other git-ignored files (never paste them
+# into a chat or commit them). Use sslmode=verify-full and no channel_binding=require.
+#
+# .secrets.db-dev    the step-06-dev branch, direct (non-pooler) host
+#   OWNER_DATABASE_URL=postgresql://neondb_owner:password@your-endpoint.region.aws.neon.tech/neondb?sslmode=verify-full
+#   CONNECTOR_DATABASE_URL=...   written by "npm run db:connector-password"
+#
+# .secrets.db-prod   the step-06 production branch, the same two lines
+#
+# .env               read by wrangler dev, written by "npm run db:connector-password"
+#   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://stockroom_connector:password@your-endpoint...

@@ -2,8 +2,13 @@ import { Client } from "pg";
 
 /**
  * The only file that talks to the Postgres driver. Tools call withClient()
- * and never import "pg" themselves, so step 6 can move the connection to
- * Hyperdrive by changing what the caller passes in, not every query.
+ * and never import "pg" themselves.
+ *
+ * In the Worker the connection string is env.HYPERDRIVE.connectionString.
+ * Opening a Client then reaches Hyperdrive, close to the Worker, which hands
+ * the queries to one of a few connections it keeps open to Neon. So a new
+ * Client per request is cheap: no new TLS handshake and login to Neon each
+ * time, and many requests share a few database connections.
  *
  * Each call opens one connection, runs the work and closes it again. Nothing
  * is kept in the Worker's memory between requests (book lesson 17.4): the
@@ -15,7 +20,7 @@ export async function withClient<T>(connectionString: string, work: (client: Cli
   // the connection just drops ("Connection terminated unexpectedly"). TLS with
   // sslmode=verify-full still protects the password and the data.
   if (connectionString.includes("channel_binding=require")) {
-    throw new Error("Remove channel_binding=require from DATABASE_URL: pg can't do channel binding inside a Worker.");
+    throw new Error("Remove channel_binding=require from the connection string: pg can't do channel binding inside a Worker.");
   }
 
   const client = new Client({

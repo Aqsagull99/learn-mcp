@@ -22,7 +22,9 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   const server = new McpServer({ name: "learn-mcp-step-06", version: "0.1.0" });
   // D1 still answers who you are; Neon answers questions about the company's sales.
   registerAccountTools(server, identity, env.DB);
-  registerSalesTools(server, identity, env.DATABASE_URL);
+  // Hyperdrive's string reaches a pooled connection as the connector role. It
+  // is made for this Worker and works only from inside it.
+  registerSalesTools(server, identity, env.HYPERDRIVE.connectionString);
   return server;
 }
 
