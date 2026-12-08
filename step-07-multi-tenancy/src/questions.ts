@@ -7,7 +7,7 @@
  * go in as parameters ($1, $2 ...), never into the SQL text. It can never send
  * SQL of its own.
  *
- * $1 is always the caller's company (org_id), taken from the verified identity.
+ * $1 is always the caller's company (org_id), taken from the tenant context (src/tenant.ts).
  * Every table in every query is filtered by it, so a question can only ever
  * see the caller's own company.
  */

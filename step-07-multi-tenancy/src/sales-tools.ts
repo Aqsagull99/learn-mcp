@@ -1,9 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { Client } from "pg";
 import { z } from "zod";
-import type { Identity } from "./identity";
 import { COMPARISON_NAMES, COMPARISONS, QUESTION_NAMES, QUESTIONS } from "./questions";
-import { forTenant, tenantContext } from "./tenant";
+import { forTenant, type TenantContext } from "./tenant";
 import { asText, dateRangeError, isoDate, parameterCount, READ_ONLY, type Row, rowSchema, safely } from "./tool-helpers";
 
 // The tables describe_schema explains. A fixed list, so it never reaches outside the design.
@@ -44,8 +43,7 @@ export const SCHEMA_COUNTS_SQL = `
  * token. No tool takes a company id, and none accepts SQL. Each runs through
  * forTenant(), so row-level security filters it a second time.
  */
-export function registerSalesTools(server: McpServer, identity: Identity, connectionString: string): void {
-  const ctx = tenantContext(identity, connectionString);
+export function registerSalesTools(server: McpServer, ctx: TenantContext): void {
   const { orgId } = ctx;
   const run = <T>(work: (client: Client) => Promise<T>) => forTenant(ctx, work, { readOnly: true });
 

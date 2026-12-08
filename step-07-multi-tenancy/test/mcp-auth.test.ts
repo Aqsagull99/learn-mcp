@@ -32,7 +32,7 @@ describe("a signed-in connection", () => {
     const token = await connect(sara.cookie);
 
     const result = await callTool(token, "who_am_i");
-    expect(result.structuredContent).toEqual({ userId: sara.userId, orgId: await companyOf(sara.userId), role: "admin" });
+    expect(result.structuredContent).toEqual({ userId: sara.userId, orgId: await companyOf(sara.userId), role: "admin", tier: "shared" });
   });
 
   it("sees a demotion on the very next call", async () => {

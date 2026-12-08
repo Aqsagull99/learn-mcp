@@ -1,9 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { Client } from "pg";
 import { z } from "zod";
-import type { Identity } from "./identity";
 import { IN_RANGE, QUESTIONS } from "./questions";
-import { forTenant, tenantContext } from "./tenant";
+import { forTenant, type TenantContext } from "./tenant";
 import { dateRangeError, isoDate, READ_ONLY, type Row, rowSchema, safely, ToolInputError, toolError } from "./tool-helpers";
 
 /*
@@ -210,10 +209,8 @@ async function findCustomer(client: Client, orgId: string, text: string) {
   return rows[0];
 }
 
-export function registerOrderTools(server: McpServer, identity: Identity, connectionString: string): void {
-  const ctx = tenantContext(identity, connectionString);
-  const { orgId } = ctx;
-  const { userId } = identity;
+export function registerOrderTools(server: McpServer, ctx: TenantContext): void {
+  const { orgId, userId } = ctx;
   // Read tools run in a READ ONLY transaction with the company set; create_order in a writable one.
   const run = <T>(work: (client: Client) => Promise<T>) => forTenant(ctx, work, { readOnly: true });
 
