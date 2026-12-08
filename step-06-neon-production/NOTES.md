@@ -1,6 +1,6 @@
 # Step 06 notes: production data tools on Neon
 
-**Live MCP URL:** not deployed yet (will be https://learn-mcp-step-06.aqsagull.workers.dev/mcp)
+**Live MCP URL:** https://learn-mcp-step-06.aqsagull.workers.dev/mcp
 
 ## Branches: one per environment
 
@@ -207,6 +207,17 @@ Each bug was planted, the two tests run, and the bug removed (the code was resto
 - A query that forgot its own company filter: only the query check. Row-level security hides this bug until the day it is switched off or skipped, so the bug can only be seen by looking at the queries themselves, as a role that bypasses the policies.
 
 94 tests pass in 10 files.
+
+## Deploy
+
+1. `npm run db:migrate -- .secrets.db-prod`: applied 0006 and 0007 to the `step-06` production branch (0005 was applied in prompt 3).
+2. The D1 auth migrations were already applied remotely (`wrangler d1 migrations list DB --remote`: nothing to apply).
+3. `npx wrangler deploy --secrets-file .secrets.step-06`: version `d6751cde-6293-4fdb-8361-d2bdaa0de9ab`. Bindings: `DB` (learn-mcp-step-06-auth), `HYPERDRIVE` (learn-mcp-step-06-db), `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`.
+4. Smoke test:
+   - `GET /` answers.
+   - `POST /mcp` without a token gets 401.
+   - The protected-resource metadata returns 200.
+   - `wrangler secret list` shows only `BETTER_AUTH_SECRET`: the Worker has no database connection string at all, so its only way to Neon is the Hyperdrive binding.
 
 ## Local secret files (all git-ignored)
 
