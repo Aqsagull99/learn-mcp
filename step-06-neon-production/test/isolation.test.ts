@@ -118,6 +118,7 @@ describe("constraints", () => {
       "0003_second_normal_form.sql",
       "0004_third_normal_form.sql",
       "0005_connector_role.sql",
+      "0006_order_created_by.sql",
     ]);
   });
 });

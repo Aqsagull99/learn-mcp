@@ -12,11 +12,20 @@ export function toolError(message: string) {
   return { isError: true, content: [{ type: "text" as const, text: message }] };
 }
 
+/**
+ * A problem with what the user asked for (an unknown customer, say), found
+ * while the tool runs. Thrown inside a transaction it rolls everything back,
+ * and safely() turns it into a tool error with this exact message, which says
+ * what to change.
+ */
+export class ToolInputError extends Error {}
+
 /** Runs a database call, turning a failure into an error the model can explain to the user. */
 export async function safely<T>(work: () => Promise<T>) {
   try {
     return { ok: true as const, value: await work() };
   } catch (error) {
+    if (error instanceof ToolInputError) return { ok: false as const, error: toolError(error.message) };
     // The full error goes to the logs; the model gets a short, safe message.
     console.error(JSON.stringify({ event: "sales_tool_error", message: (error as Error).message }));
     return { ok: false as const, error: toolError("The sales database didn't answer just now. Try again in a moment.") };

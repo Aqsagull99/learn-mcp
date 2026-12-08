@@ -1,15 +1,16 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { Client } from "pg";
 import { z } from "zod";
-import { withClient } from "./db";
+import { withClient, withTransaction } from "./db";
 import type { Identity } from "./identity";
 import { IN_RANGE, QUESTIONS } from "./questions";
 import { tenantOf } from "./tenant";
-import { dateRangeError, isoDate, READ_ONLY, type Row, rowSchema, safely, toolError } from "./tool-helpers";
+import { dateRangeError, isoDate, READ_ONLY, type Row, rowSchema, safely, ToolInputError, toolError } from "./tool-helpers";
 
 /*
  * list_orders and get_sales_summary: browsing a company's orders a page at a
- * time, and totals that fit in a few lines. Both keep their replies small,
+ * time, and totals that fit in a few lines. create_order: the one write tool.
+ * The read tools keep their replies small,
  * because a tool result goes straight into the model's context: thousands of
  * rows would crowd out the user's question (book lesson 19.17).
  *
@@ -114,8 +115,78 @@ const SUMMARIES = {
 } as const;
 const GROUPINGS = Object.keys(SUMMARIES) as [keyof typeof SUMMARIES, ...(keyof typeof SUMMARIES)[]];
 
+// ---------- create_order ----------
+
+/** Adds a row and changes nothing that exists; calling twice makes two orders. */
+const CREATES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
+
+/** A name as people type it: trimmed, inner spaces collapsed, at most 100 characters. */
+const nameText = z
+  .string()
+  .trim()
+  .min(1, "Give a name.")
+  .max(100, "Names are at most 100 characters.")
+  .transform((value) => value.replace(/\s+/g, " "));
+
+const createOrderInput = z
+  .object({
+    customer: nameText.describe("The customer's exact name (as list_orders shows it) or email, for example 'Khyber Wholesale'."),
+    items: z
+      .array(
+        z
+          .object({
+            product: nameText.describe("The product's exact name, for example 'Cooking Oil 5L'."),
+            quantity: z.number().int("Quantities are whole units.").min(1, "Each quantity is at least 1.").max(1000, "At most 1000 units of one product per order."),
+          })
+          .strict(),
+      )
+      .min(1, "An order needs at least one product.")
+      .max(20, "At most 20 products in one order.")
+      .refine(
+        (items) => new Set(items.map((item) => item.product.toLowerCase())).size === items.length,
+        "Each product may appear once; add its quantities together instead.",
+      )
+      .describe("The products and how many of each. Prices are not given: each line takes the product's current list price."),
+  })
+  .strict();
+
+const createdOrderSchema = z.object({
+  order_id: z.number(),
+  order_date: z.string(),
+  customer: z.string(),
+  items: z.array(z.object({ line_no: z.number(), product: z.string(), quantity: z.number(), unit_price: z.number(), line_total: z.number() })),
+  total: z.number(),
+});
+
+/**
+ * The customer by email or by exact name (ignoring case), in the caller's
+ * company only. "Not found" reads the same whether the customer doesn't exist
+ * or belongs to another company, so the answer never reveals another
+ * company's customers (book lesson 19.10).
+ */
+async function findCustomer(client: Client, orgId: string, text: string) {
+  const { rows } = await client.query<{ customer_id: number; name: string }>(
+    `select customer_id, name
+     from customers
+     where org_id = $1 and (lower(email) = lower($2) or lower(name) = lower($2))
+     order by customer_id
+     limit 3`,
+    [orgId, text],
+  );
+  if (rows.length === 0) {
+    throw new ToolInputError(
+      `No customer called '${text}' in your company. Check the exact name with list_orders or get_sales_summary (group_by: customer), or use the customer's email.`,
+    );
+  }
+  if (rows.length > 1) {
+    throw new ToolInputError(`More than one customer is called '${text}'. Use the customer's email instead of the name.`);
+  }
+  return rows[0];
+}
+
 export function registerOrderTools(server: McpServer, identity: Identity, connectionString: string): void {
   const { orgId } = tenantOf(identity);
+  const { userId } = identity;
   const run = <T>(work: (client: Client) => Promise<T>) => withClient(connectionString, work);
 
   server.registerTool(
@@ -233,6 +304,91 @@ export function registerOrderTools(server: McpServer, identity: Identity, connec
         content: [{ type: "text", text }],
         structuredContent: { group_by, from: from ?? null, to: to ?? null, rows, moreGroups, total: { orders: total.orders, revenue: total.revenue } },
       };
+    },
+  );
+
+  server.registerTool(
+    "create_order",
+    {
+      title: "Record a new order",
+      description:
+        "Record a new order for the signed-in user's company: one existing customer and one or more existing products " +
+        "with whole-number quantities. Each line takes the product's current list price, the order is dated today, and " +
+        "the signed-in user is recorded as its creator. Use only when the user clearly asks to record or place an order, " +
+        "and confirm the customer, products and quantities with them first. Calling it twice records two orders. It " +
+        "can't create customers or products, change prices, or edit or delete orders.",
+      inputSchema: createOrderInput,
+      outputSchema: createdOrderSchema,
+      annotations: CREATES,
+    },
+    async ({ customer, items }) => {
+      // The server's date, not the model's: an order is recorded on the day it is made.
+      const orderDate = new Date().toISOString().slice(0, 10);
+
+      const result = await safely(() =>
+        // One transaction: if any step fails, nothing from this order is kept.
+        withTransaction(connectionString, async (client) => {
+          const buyer = await findCustomer(client, orgId, customer);
+
+          // Every product at once, in the caller's company only, with its price now.
+          const { rows: products } = await client.query<{ key: string; product_id: number; name: string; list_price: number }>(
+            `select lower(name) as key, product_id, name, list_price::float8 as list_price
+             from products
+             where org_id = $1 and lower(name) = any($2::text[])`,
+            [orgId, items.map((item) => item.product.toLowerCase())],
+          );
+          const byName = new Map(products.map((p) => [p.key, p]));
+          const missing = items.filter((item) => !byName.has(item.product.toLowerCase())).map((item) => `'${item.product}'`);
+          if (missing.length > 0) {
+            throw new ToolInputError(
+              `No product called ${missing.join(", ")} in your company, so no order was recorded. Check the exact names with get_sales_summary (group_by: product).`,
+            );
+          }
+
+          const { rows: created } = await client.query<{ order_id: number }>(
+            `insert into orders (org_id, customer_id, order_date, created_by)
+             values ($1, $2, $3::date, $4)
+             returning order_id`,
+            [orgId, buyer.customer_id, orderDate, userId],
+          );
+          const orderId = created[0].order_id;
+
+          // unit_price is copied from list_price on purpose (step 5): the order
+          // keeps the price it was sold at, even if the list price changes later.
+          // It is read inside the same statement, so the line gets the price as
+          // it is at this moment.
+          const lines = items.map((item, index) => ({ line_no: index + 1, product: byName.get(item.product.toLowerCase())!, quantity: item.quantity }));
+          const { rows: inserted } = await client.query<{ line_no: number; unit_price: number }>(
+            `insert into order_items (org_id, order_id, line_no, product_id, quantity, unit_price)
+             select $1, $2, line.line_no, p.product_id, line.quantity, p.list_price
+             from unnest($3::int[], $4::int[], $5::int[]) as line(line_no, product_id, quantity)
+             join products p on p.org_id = $1 and p.product_id = line.product_id
+             returning line_no, unit_price::float8 as unit_price`,
+            [orgId, orderId, lines.map((l) => l.line_no), lines.map((l) => l.product.product_id), lines.map((l) => l.quantity)],
+          );
+          // A product removed between the two statements would drop its line silently: refuse
+          // the whole order instead (throwing rolls back the order row too).
+          if (inserted.length !== lines.length) {
+            throw new ToolInputError("A product changed while the order was being recorded, so nothing was saved. Try again.");
+          }
+          const priceOf = new Map(inserted.map((row) => [row.line_no, row.unit_price]));
+
+          const orderItems = lines.map((l) => {
+            const unitPrice = priceOf.get(l.line_no) ?? l.product.list_price;
+            return { line_no: l.line_no, product: l.product.name, quantity: l.quantity, unit_price: unitPrice, line_total: Math.round(unitPrice * l.quantity * 100) / 100 };
+          });
+          const total = Math.round(orderItems.reduce((sum, l) => sum + l.line_total, 0) * 100) / 100;
+          return { order_id: orderId, order_date: orderDate, customer: buyer.name, items: orderItems, total };
+        }),
+      );
+      if (!result.ok) return result.error;
+
+      const order = result.value;
+      const text =
+        `Recorded order #${order.order_id} for ${order.customer} on ${order.order_date}:\n` +
+        order.items.map((l) => `- ${l.product} x${l.quantity} at ${l.unit_price} = ${l.line_total}`).join("\n") +
+        `\nTotal: ${order.total}`;
+      return { content: [{ type: "text", text }], structuredContent: order };
     },
   );
 }

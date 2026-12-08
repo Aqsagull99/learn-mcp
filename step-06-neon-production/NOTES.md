@@ -89,7 +89,52 @@ Code: `src/order-tools.ts`. Shared helpers moved from `src/sales-tools.ts` to `s
 - another company seeing nothing, even with a valid cursor
 - every grouping, with its grand total
 
-72 tests pass.
+## The write tool: create_order
+
+**Input** (strict: any extra field is refused):
+- `customer`: the customer's exact name (ignoring case) or email.
+- `items`: 1 to 20 lines, each with a `product` (exact name) and a whole `quantity` from 1 to 1000. A product may appear only once.
+- There is no price, date or company in the input:
+  - Each line takes the product's current `list_price`.
+  - The date is the server's date (UTC).
+  - The company and `created_by` come from the token.
+
+**One transaction** (`withTransaction` in `src/db.ts`, which runs `BEGIN`, then the work, then `COMMIT`, or `ROLLBACK` if anything throws). Inside it, the tool:
+1. finds the customer in the caller's company
+2. finds every product at once, with its price at that moment
+3. inserts the `orders` row with `created_by` (new column, migration `0006_order_created_by.sql`)
+4. inserts all `order_items` in one statement that copies `products.list_price` into `unit_price`
+
+If anything fails, nothing of the order is kept. The test for `withTransaction` inserts an order, then a line that breaks a foreign key, and checks that the order is gone too.
+
+**Why copy the price.** As designed in step 5, `unit_price` is a deliberate copy: an order keeps the price it was sold at. Tested: Cake sold at 300, the list price then changed to 350, the old line still says 300 and a new order gets 350.
+
+**Annotations:**
+- `readOnlyHint: false`: it writes.
+- `destructiveHint: false`: it only adds, never changes or deletes.
+- `idempotentHint: false`: two calls make two orders.
+- `openWorldHint: false`: it touches only our database.
+
+The description tells the model to confirm the order with the user first.
+
+**Errors the model can act on** (a `ToolInputError` rolls back the transaction and returns its exact message):
+- **Unknown customer:** "No customer called 'X' in your company. Check the exact name with list_orders or get_sales_summary..., or use the customer's email." The text is identical for another company's customer, so it doesn't reveal that the customer exists.
+- **Two customers with the same name:** use the email.
+- **Unknown products:** all of them are named, and the message says "no order was recorded".
+- **Bad input** (empty list, quantity 0 or 1.5 or 1001, a duplicate product, 21 lines, an extra field such as `unit_price` or `orgId`): refused before any SQL runs, with Zod's messages, for example "add its quantities together instead".
+
+**Least privilege still holds.** The connector role only has `INSERT` on `orders` and `order_items`, and inserting into the identity column `order_id` needed no extra grant on its sequence.
+
+**Tests:** `test/create-order.test.ts` checks:
+- the rows really in the database, including `created_by`
+- the copied price
+- the errors and that nothing was saved
+- another company's customer looking just like a missing one
+- every bad input
+- the annotations from `tools/list`
+- the rollback
+
+79 tests pass.
 
 ## Local secret files (all git-ignored)
 
