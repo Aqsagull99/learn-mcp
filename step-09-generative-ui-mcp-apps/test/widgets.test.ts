@@ -1,14 +1,15 @@
 // The widget build reaches the client: every built widget is listed and read
 // through /mcp as an MCP Apps UI resource, self-contained, and with no
 // company data in it (the HTML is the same for everyone; data comes only in
-// tool results).
+// tool results), the tools that show them, and the OrderForm round trip.
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { beforeAll, describe, expect, it } from "vitest";
 import { WIDGET_HTML } from "../dist/widgets/index";
 import { listOrdersResult, RESULT_BUDGET } from "../src/order-tools";
-import type { Order } from "../src/order-shapes";
+import type { CreatedOrder, CreateOrderArgs, Order, OrderFormData } from "../src/order-shapes";
 import { widgetUri } from "../src/widgets";
-import { companyOf, connect, mcp, signUp } from "./oauth";
+import { seedSales } from "./fixture";
+import { callTool, companyOf, connect, mcp, signUp } from "./oauth";
 
 let token = "";
 let orgId = "";
@@ -73,10 +74,76 @@ describe("list_orders shows the OrdersTable widget", () => {
     expect(tool.description).toContain("orders table");
   });
 
-  it("only list_orders shows a widget so far", async () => {
+  it("exactly three tools show a widget, each its own", async () => {
     const { tools } = await rpc("tools/list", {});
-    const withWidget = tools.filter((t: { _meta?: { ui?: unknown } }) => t._meta?.ui).map((t: { name: string }) => t.name);
-    expect(withWidget).toEqual(["list_orders"]);
+    const shown = Object.fromEntries(
+      tools.filter((t: { _meta?: { ui?: unknown } }) => t._meta?.ui).map((t: { name: string; _meta: { ui: { resourceUri: string } } }) => [t.name, t._meta.ui.resourceUri]),
+    );
+    expect(shown).toEqual({
+      list_orders: widgetUri("orders-table"),
+      get_sales_summary: widgetUri("sales-chart"),
+      open_order_form: widgetUri("order-form"),
+    });
+    // create_order has no widget of its own: the form calls it.
+    const create = tools.find((t: { name: string }) => t.name === "create_order");
+    expect(create._meta?.ui).toBeUndefined();
+    expect(create.annotations.readOnlyHint).toBe(false);
+    // open_order_form only reads: the order is recorded by create_order.
+    expect(tools.find((t: { name: string }) => t.name === "open_order_form").annotations.readOnlyHint).toBe(true);
+  });
+});
+
+describe("OrderForm: open_order_form, then create_order called back through the host", () => {
+  // A fresh company with the fixture's catalog (Shop A, Shop B; Green Tea 700, Black Tea 500, Crisps 100, Cake 300).
+  let formToken = "";
+  let formOrg = "";
+  let strangerToken = "";
+
+  beforeAll(async () => {
+    const owner = await signUp("form-owner");
+    formOrg = await companyOf(owner.userId);
+    await seedSales(formOrg);
+    formToken = await connect(owner.cookie);
+    strangerToken = await connect((await signUp("form-stranger")).cookie);
+  });
+
+  it("lists the company's own customers and products, by name, sorted", async () => {
+    const result = await callTool(formToken, "open_order_form");
+    expect(result.isError).toBeFalsy();
+    const form = result.structuredContent as OrderFormData;
+    expect(form.customers.map((c) => c.name)).toEqual(["Shop A", "Shop B"]);
+    expect(form.customers[0]).toEqual({ name: "Shop A", email: "a@shop.example", city: expect.any(String) });
+    expect(form.products.map((p) => [p.name, p.list_price])).toEqual([
+      ["Black Tea", 500],
+      ["Cake", 300],
+      ["Crisps", 100],
+      ["Green Tea", 700],
+    ]);
+    expect(form.moreCustomers).toBe(false);
+    // The text the model sees names customers but no emails.
+    expect(result.content[0].text).toContain("Shop A");
+    expect(result.content[0].text).not.toContain("@shop.example");
+  });
+
+  it("records the order the widget sends: the same tools/call the host makes for app.callServerTool", async () => {
+    // Exactly the arguments OrderForm builds: the customer by email, one line per product.
+    const args: CreateOrderArgs = { customer: "a@shop.example", items: [{ product: "Green Tea", quantity: 2 }, { product: "Crisps", quantity: 3 }] };
+    const result = await callTool(formToken, "create_order", args);
+    expect(result.isError).toBeFalsy();
+    const order = result.structuredContent as CreatedOrder;
+    expect(order.customer).toBe("Shop A");
+    expect(order.total).toBe(2 * 700 + 3 * 100);
+    const listed = await callTool(formToken, "list_orders", { limit: 1 });
+    expect(listed.structuredContent.orders[0].order_id).toBe(order.order_id);
+  });
+
+  it("refuses the same call from another company: the form's email means nothing there", async () => {
+    const result = await callTool(strangerToken, "create_order", { customer: "a@shop.example", items: [{ product: "Green Tea", quantity: 1 }] });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/^No customer called/);
+    // And its own form shows none of the first company's customers.
+    const form = (await callTool(strangerToken, "open_order_form")).structuredContent as OrderFormData;
+    expect(form.customers.map((c) => c.email)).not.toContain("a@shop.example");
   });
 });
 

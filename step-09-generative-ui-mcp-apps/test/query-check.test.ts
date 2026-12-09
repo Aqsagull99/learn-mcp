@@ -50,6 +50,8 @@ const CHECKED: Record<string, { sql: string; values: unknown[] }> = {
   FIND_CUSTOMER_SQL: { sql: orderTools.FIND_CUSTOMER_SQL, values: [EMPTY, "Shop A"] },
   FIND_PRODUCTS_SQL: { sql: orderTools.FIND_PRODUCTS_SQL, values: [EMPTY, ["green tea", "crisps", "cake"]] },
   GET_SETTINGS_SQL: { sql: settings.GET_SETTINGS_SQL, values: [EMPTY] },
+  ORDER_FORM_CUSTOMERS_SQL: { sql: orderTools.ORDER_FORM_CUSTOMERS_SQL, values: [EMPTY, orderTools.FORM_LIMIT + 1] },
+  ORDER_FORM_PRODUCTS_SQL: { sql: orderTools.ORDER_FORM_PRODUCTS_SQL, values: [EMPTY, orderTools.FORM_LIMIT + 1] },
   SEARCH_PASSAGES_SQL: { sql: policyTools.SEARCH_PASSAGES_SQL, values: [EMPTY, ANY_VECTOR, TEST_MODEL] },
   PASSAGE_MODELS_SQL: { sql: policyTools.PASSAGE_MODELS_SQL, values: [EMPTY] },
   SEARCH_PRODUCTS_SQL: { sql: policyTools.SEARCH_PRODUCTS_SQL, values: [EMPTY, ANY_VECTOR, TEST_MODEL, 10] },

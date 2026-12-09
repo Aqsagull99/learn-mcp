@@ -132,6 +132,8 @@ function attemptsOn(victim: Company): Record<string, Record<string, unknown>[]> 
       { group_by: "customer", limit: 24 },
     ],
     create_order: [{ customer: `${m} customer`, items: [{ product: `${m} product`, quantity: 1 }] }],
+    // No arguments to aim with: the form lists the caller's whole company, and only that.
+    open_order_form: [{}],
     get_company_settings: [{}],
     update_company_settings: [{ sales_threshold: 99999 }],
     invite_member: [{ email: "cross-tenant-invitee@example.com" }],
@@ -299,6 +301,8 @@ describe("a query with its WHERE clause removed", () => {
       ["FIND_CUSTOMER_SQL", orderTools.FIND_CUSTOMER_SQL, [orgId, `${markerA} customer`]],
       ["FIND_PRODUCTS_SQL", orderTools.FIND_PRODUCTS_SQL, [orgId, [`${markerA} product`.toLowerCase(), `${markerB} product`.toLowerCase()]]],
       ["GET_SETTINGS_SQL", settings.GET_SETTINGS_SQL, [orgId]],
+      ["ORDER_FORM_CUSTOMERS_SQL", orderTools.ORDER_FORM_CUSTOMERS_SQL, [orgId, orderTools.FORM_LIMIT + 1]],
+      ["ORDER_FORM_PRODUCTS_SQL", orderTools.ORDER_FORM_PRODUCTS_SQL, [orgId, orderTools.FORM_LIMIT + 1]],
       // Searches for the other company's own words, so only the filter could keep its rows out.
       ["SEARCH_PASSAGES_SQL", policyTools.SEARCH_PASSAGES_SQL, [orgId, toVectorLiteral(testEmbed(`${markerA} rule`)), TEST_MODEL]],
       ["SEARCH_PASSAGES_SQL (B)", policyTools.SEARCH_PASSAGES_SQL, [orgId, toVectorLiteral(testEmbed(`${markerB} rule`)), TEST_MODEL]],

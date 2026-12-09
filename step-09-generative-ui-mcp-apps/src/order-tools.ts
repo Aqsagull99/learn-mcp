@@ -2,10 +2,10 @@ import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { Client } from "pg";
 import { z } from "zod";
-import { listOrdersOutput, type Order } from "./order-shapes";
+import { createdOrderSchema, listOrdersOutput, type Order, type OrderFormData, orderFormOutput, salesSummaryOutput } from "./order-shapes";
 import { IN_RANGE, QUESTIONS } from "./questions";
 import { forTenant, type TenantContext } from "./tenant";
-import { dateRangeError, isoDate, READ_ONLY, type Row, rowSchema, safely, ToolInputError, toolError } from "./tool-helpers";
+import { dateRangeError, isoDate, READ_ONLY, type Row, safely, ToolInputError, toolError } from "./tool-helpers";
 import { widgetUri } from "./widgets";
 
 /*
@@ -178,13 +178,27 @@ const createOrderInput = z
   })
   .strict();
 
-const createdOrderSchema = z.object({
-  order_id: z.number(),
-  order_date: z.string(),
-  customer: z.string(),
-  items: z.array(z.object({ line_no: z.number(), product: z.string(), quantity: z.number(), unit_price: z.number(), line_total: z.number() })),
-  total: z.number(),
-});
+// ---------- open_order_form ----------
+
+/** How many customers and products the order form lists. A small distributor has far fewer; the cap keeps the result small. */
+export const FORM_LIMIT = 200;
+
+/** The company's customers for the order form, by name. $1 company, $2 the cap plus one. */
+export const ORDER_FORM_CUSTOMERS_SQL = `
+  select name, email, city
+  from customers
+  where org_id = $1
+  order by lower(name), email
+  limit $2`;
+
+/** The company's products for the order form, with today's list price. $1 company, $2 the cap plus one. */
+export const ORDER_FORM_PRODUCTS_SQL = `
+  select p.name, c.name as category, p.list_price::float8 as list_price
+  from products p
+  join categories c on c.org_id = p.org_id and c.category_id = p.category_id
+  where p.org_id = $1
+  order by lower(p.name)
+  limit $2`;
 
 /** A customer by email or exact name, ignoring case. $1 company, $2 the name or email. */
 export const FIND_CUSTOMER_SQL = `
@@ -296,15 +310,20 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
     },
   );
 
-  server.registerTool(
+  registerAppTool(
+    server,
     "get_sales_summary",
     {
       title: "Sales totals by month, product or customer",
+      // MCP Apps: hosts that support it draw the result as the SalesChart widget.
+      _meta: { ui: { resourceUri: widgetUri("sales-chart") } },
       description:
         "Totals of the signed-in user's company sales grouped by month, by product or by customer, optionally for a " +
         "date range, plus the grand total. Months come oldest first (the most recent 'limit' months if there are " +
         "more); products and customers come biggest revenue first (the top 'limit'). Use it for 'how much did we sell " +
-        "each month', 'which products sell best' or 'who are our biggest customers'. To see individual orders use list_orders.",
+        "each month', 'which products sell best' or 'who are our biggest customers'. In chat apps that show widgets, " +
+        "the result also appears as a bar chart of revenue, so point out the trend or the leaders instead of " +
+        "repeating every number. To see individual orders use list_orders.",
       inputSchema: z
         .object({
           group_by: z.enum(GROUPINGS).describe("month, product or customer."),
@@ -313,14 +332,7 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
           limit: z.number().int().min(1).max(24).default(12).describe("How many groups to return, 1 to 24. Defaults to 12."),
         })
         .strict(),
-      outputSchema: z.object({
-        group_by: z.string(),
-        from: z.string().nullable(),
-        to: z.string().nullable(),
-        rows: z.array(rowSchema),
-        moreGroups: z.boolean().describe("True when more groups exist than the ones returned."),
-        total: z.object({ orders: z.number(), revenue: z.number() }).describe("All orders in the period, not just the groups shown."),
-      }),
+      outputSchema: salesSummaryOutput,
       annotations: READ_ONLY,
     },
     async ({ group_by, from, to, limit }) => {
@@ -355,6 +367,48 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
     },
   );
 
+  registerAppTool(
+    server,
+    "open_order_form",
+    {
+      title: "Open the new-order form",
+      // MCP Apps: hosts that support it show the OrderForm widget, which records the order itself.
+      _meta: { ui: { resourceUri: widgetUri("order-form") } },
+      description:
+        "Open an order form for the signed-in user's company, where the user picks a customer and products, sets " +
+        "quantities, sees the total at today's list prices and records the order with one click. Use it when the user " +
+        "wants to enter or place an order but hasn't given every customer, product and quantity, or asks for a form. " +
+        "It records nothing by itself: the order is saved only when the user presses the form's button. In chat apps " +
+        "without widgets it lists the customers and products so you can ask which ones, then use create_order.",
+      inputSchema: z.object({}).strict(),
+      outputSchema: orderFormOutput,
+      annotations: READ_ONLY,
+    },
+    async () => {
+      const result = await safely(() =>
+        run(async (client) => ({
+          customers: (await client.query<OrderFormData["customers"][number]>(ORDER_FORM_CUSTOMERS_SQL, [orgId, FORM_LIMIT + 1])).rows,
+          products: (await client.query<OrderFormData["products"][number]>(ORDER_FORM_PRODUCTS_SQL, [orgId, FORM_LIMIT + 1])).rows,
+        })),
+      );
+      if (!result.ok) return result.error;
+
+      const form: OrderFormData = {
+        customers: result.value.customers.slice(0, FORM_LIMIT),
+        products: result.value.products.slice(0, FORM_LIMIT),
+        moreCustomers: result.value.customers.length > FORM_LIMIT,
+        moreProducts: result.value.products.length > FORM_LIMIT,
+      };
+      // The text names customers and products only (no emails): enough for the model to ask which ones.
+      const text =
+        `Order form opened. ${form.customers.length} customer(s): ${form.customers.map((c) => c.name).join(", ") || "none"}.` +
+        `\n${form.products.length} product(s): ${form.products.map((p) => `${p.name} (${p.list_price})`).join(", ") || "none"}.` +
+        (form.moreCustomers || form.moreProducts ? `\nOnly the first ${FORM_LIMIT} of each are listed.` : "") +
+        "\nNothing is recorded until the user presses Record order in the form, or you call create_order.";
+      return { content: [{ type: "text", text }], structuredContent: form };
+    },
+  );
+
   server.registerTool(
     "create_order",
     {
@@ -363,8 +417,10 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
         "Record a new order for the signed-in user's company: one existing customer and one or more existing products " +
         "with whole-number quantities. Each line takes the product's current list price, the order is dated today, and " +
         "the signed-in user is recorded as its creator. Use only when the user clearly asks to record or place an order, " +
-        "and confirm the customer, products and quantities with them first. Calling it twice records two orders. It " +
-        "can't create customers or products, change prices, or edit or delete orders.",
+        "and confirm the customer, products and quantities with them first. Calling it twice records two orders. If the " +
+        "user hasn't said everything, or wants to fill it in themselves, use open_order_form instead. It also runs when " +
+        "the user presses Record order in that form. It can't create customers or products, change prices, or edit or " +
+        "delete orders.",
       inputSchema: createOrderInput,
       outputSchema: createdOrderSchema,
       annotations: CREATES,

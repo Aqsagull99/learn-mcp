@@ -266,6 +266,8 @@ const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
     { group_by: "customer", limit: 24 },
   ],
   create_order: [{ customer: `${MARKER} customer`, items: [{ product: `${MARKER} product`, quantity: 1 }] }],
+  // Lists every customer and product the caller's company has: none of the victim's may appear.
+  open_order_form: [{}],
   list_my_companies: [{}],
   get_company_settings: [{}],
   update_company_settings: [{ currency: "PKR", fiscal_year_start_month: 7, sales_threshold: 5000 }],
