@@ -8,9 +8,9 @@ export const widgetUri = (name: WidgetName) => `ui://stockroom/${name}.html`;
 
 /** What each widget is, for the host's resource list. */
 const DESCRIPTIONS: Record<WidgetName, string> = {
-  "orders-table": "An interactive table of the company's orders with a Load more button, shown with list_orders results.",
-  "sales-chart": "A bar chart of the company's revenue by month, product or customer, shown with get_sales_summary results.",
-  "order-form": "A form to pick a customer and products and record the order, shown with open_order_form; it calls create_order through the host.",
+  "orders-table": "Orders table: the company's individual orders, page by page, with a Load more button. Shown with list_orders.",
+  "sales-chart": "Sales chart: the company's revenue by month (columns) or by product or customer (bars). Shown with get_sales_summary.",
+  "order-form": "Order form: pick a customer and products, set quantities and record the order (it calls create_order through the host). Shown with open_order_form.",
 };
 
 /**

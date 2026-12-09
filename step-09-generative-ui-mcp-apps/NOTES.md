@@ -65,6 +65,32 @@ The connector role got a new password on the `step-09` branch, so the deployed s
    - **Styles:** buttons, fields, the primary button and success and error boxes moved into `widgets/shared/theme.css`, so all three widgets look alike. Sizes: order form 453 KB, orders table 451 KB, sales chart 452 KB.
    - **Tests:** `test/widgets.test.ts`: exactly `list_orders`, `get_sales_summary` and `open_order_form` show a widget, each its own, and `create_order` shows none; `open_order_form` lists the company's own customers and products; `create_order` with the arguments the form builds records the order; and another company sending the same call gets "No customer called", and its own form shows none of the first company's customers. `open_order_form` was added to the data matrix, the cross-tenant suite (with its two queries in the filter-removal check), the tenant-context check and the query check, which all fail when a tool is missing from them. Typecheck passes, and all 218 tests pass (20 files).
 
+7. **Descriptions that pick the widget (instruction 6, 2026-12-09).** The model chooses a tool from its title and description alone, so each widget tool now:
+   - **opens with what it shows** ("Shows an interactive orders table", "Shows a bar chart of revenue", "Shows a new-order form") and a title that names it ("Orders table: …", "Sales chart: …", "Order form: …");
+   - **says when to pick it, in the user's kind of words:** see, find, check or browse orders (table); totals, trends, comparisons, rankings, "a chart" (chart); enter, add, place or take a new order without every detail, or "a form" (form);
+   - **sends the other requests elsewhere by name:** each names the other two tools, so "show me the orders" and "how are sales going" can't both land on one tool.
+   - `create_order` is now only for an order the user has fully said in the chat; anything missing goes to `open_order_form`. Both say the form records the order itself, so the model must not call `create_order` again after it (that would record the order twice).
+   - `answer_business_question` overlapped: three of its ten questions (revenue by month, top products, best customers) are what the chart shows. It now says to prefer `get_sales_summary` for those, and `list_orders` for individual orders, so the user gets the widget.
+   - Removed an example I had first written for `list_orders` ("what was order 1042"): the tool can't filter by order number, and the example would have sent the model to it for a question it can't answer.
+   - The widget resources' own descriptions now say what each one shows and which tool shows it.
+   - **Tests:** `test/widgets.test.ts` checks that each widget tool's description starts with what it shows and names the other tools, that `answer_business_question` points to `get_sales_summary` and `list_orders`, and that both order tools warn against recording twice. Typecheck passes; `widgets`, `create-order` and `sales` test files pass (43 tests). Full suite: all 223 tests pass (20 files).
+   - **Prompts to try after deploying (instruction 7):** each should bring a different widget. Results are recorded there.
+
+     | Prompt | Should call | Widget |
+     | --- | --- | --- |
+     | Show me our orders from March 2026. | `list_orders` (from/to) | Orders table |
+     | Which orders did Khyber Wholesale place? | `list_orders` (customer) | Orders table |
+     | Did anyone order Cooking Oil 5L this year? | `list_orders` (product, from) | Orders table |
+     | How have our sales been trending month by month? | `get_sales_summary` (month) | Sales chart, columns |
+     | Which products bring in the most revenue? | `get_sales_summary` (product) | Sales chart, bars |
+     | Who are our five biggest customers? | `get_sales_summary` (customer, limit 5) | Sales chart, bars |
+     | I want to enter a new order. | `open_order_form` | Order form |
+     | New order for Ravi Traders, I'll pick the products. | `open_order_form` | Order form |
+     | Record 10 Sugar 1kg and 5 Black Tea 950g for Bismillah Traders. | `create_order` (after confirming) | none, a text reply |
+     | What is our average order value? | `answer_business_question` | none, a text reply |
+
+     Names are from the demo data the seed copies into a company. The last two check the other side: a fully stated order and a question none of the widgets fits should not open a widget.
+
 ## Commands
 
 - `npx wrangler d1 create learn-mcp-step-09-auth` and `npx wrangler kv namespace create learn-mcp-step-09-settings`: this step's own D1 database and KV namespace.

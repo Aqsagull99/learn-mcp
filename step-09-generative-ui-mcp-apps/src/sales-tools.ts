@@ -101,7 +101,10 @@ export function registerSalesTools(server: McpServer, ctx: TenantContext): void 
         "Answer one of ten fixed business questions from the signed-in user's company sales, optionally for a date range. " +
         "Pick the question that matches what the user asked: " +
         QUESTION_NAMES.map((name) => `${name} (${QUESTIONS[name].description})`).join("; ") +
-        ". Amounts are in the company's currency. If none of the ten fits, say so instead of picking a close one.",
+        ". Amounts are in the company's currency. If none of the ten fits, say so instead of picking a close one. " +
+        // Three of the ten are also what get_sales_summary charts: send those there, so the user gets the chart.
+        "For revenue by month, the top products or the best customers, prefer get_sales_summary, which shows the " +
+        "same numbers as a chart; to see individual orders, use list_orders, which shows them as a table.",
       inputSchema: z
         .object({
           question: z.enum(QUESTION_NAMES).describe("Which question to answer."),

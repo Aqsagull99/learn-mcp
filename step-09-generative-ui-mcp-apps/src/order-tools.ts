@@ -262,18 +262,23 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
     server,
     "list_orders",
     {
-      title: "List orders",
+      title: "Orders table: browse individual orders",
       // MCP Apps: a host that supports it shows the OrdersTable widget with the
       // result; any other host ignores _meta and shows the text content as before.
       _meta: { ui: { resourceUri: widgetUri("orders-table") } },
+      // Each widget tool's description starts with what it SHOWS and when to pick
+      // it, then names the other two, so the model tells them apart by the user's
+      // words: see the orders (table), see totals or a trend (chart), enter an
+      // order (form). The model reads only these descriptions when it chooses.
       description:
-        "List the signed-in user's company orders, newest first, one page at a time: each order's id, date, " +
-        "customer, city, products with quantities, and total. Filter by date range, by customer name or by product " +
-        "name (each matches part of the name, ignoring case). Every page also says how many orders match in all and " +
-        "their revenue. If nextCursor is not null and the user wants more, call again with the same filters and " +
-        "that cursor. In chat apps that show widgets, the result also appears as an interactive orders table with a " +
-        "'Load more' button, so summarise in your reply instead of repeating every order. For totals by month, " +
-        "product or customer use get_sales_summary instead of paging through everything.",
+        "Shows an interactive orders table. Use it when the user wants to see, find, check or browse individual " +
+        "orders: 'show me last week's orders', 'which orders did Khyber Wholesale place', 'did anyone order cooking " +
+        "oil in March'. Lists the signed-in user's company orders, newest first, a page at a " +
+        "time: id, date, customer, city, products with quantities, and total. Filter by date range, customer name or " +
+        "product name (each matches part of the name, ignoring case). Every page also says how many orders match and " +
+        "their revenue. If nextCursor is not null and the user wants more, call again with the same filters and that " +
+        "cursor. The table has its own 'Load more' button, so summarise in your reply instead of repeating every order. " +
+        "Not for totals, trends, rankings or charts: use get_sales_summary. Not for entering an order: use open_order_form.",
       inputSchema: z
         .object({
           from: isoDate.optional().describe("Only orders on or after this date, for example 2026-01-01."),
@@ -314,16 +319,17 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
     server,
     "get_sales_summary",
     {
-      title: "Sales totals by month, product or customer",
+      title: "Sales chart: revenue by month, product or customer",
       // MCP Apps: hosts that support it draw the result as the SalesChart widget.
       _meta: { ui: { resourceUri: widgetUri("sales-chart") } },
       description:
-        "Totals of the signed-in user's company sales grouped by month, by product or by customer, optionally for a " +
-        "date range, plus the grand total. Months come oldest first (the most recent 'limit' months if there are " +
-        "more); products and customers come biggest revenue first (the top 'limit'). Use it for 'how much did we sell " +
-        "each month', 'which products sell best' or 'who are our biggest customers'. In chat apps that show widgets, " +
-        "the result also appears as a bar chart of revenue, so point out the trend or the leaders instead of " +
-        "repeating every number. To see individual orders use list_orders.",
+        "Shows a bar chart of revenue. Use it when the user asks about totals, trends, comparisons or rankings, or " +
+        "asks for a chart or graph: 'how are sales trending this year' or 'revenue by month' (group_by month), " +
+        "'which products sell best' (product), 'who are our biggest customers' (customer). Totals of the signed-in " +
+        "user's company sales grouped by month, product or customer, optionally for a date range, plus the grand " +
+        "total. Months come oldest first (the most recent 'limit' months if there are more); products and customers " +
+        "biggest revenue first (the top 'limit'). Point out the trend or the leaders in your reply instead of " +
+        "repeating every number. Not for individual orders: use list_orders. Not for entering an order: use open_order_form.",
       inputSchema: z
         .object({
           group_by: z.enum(GROUPINGS).describe("month, product or customer."),
@@ -371,15 +377,18 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
     server,
     "open_order_form",
     {
-      title: "Open the new-order form",
+      title: "Order form: enter a new order",
       // MCP Apps: hosts that support it show the OrderForm widget, which records the order itself.
       _meta: { ui: { resourceUri: widgetUri("order-form") } },
       description:
-        "Open an order form for the signed-in user's company, where the user picks a customer and products, sets " +
-        "quantities, sees the total at today's list prices and records the order with one click. Use it when the user " +
-        "wants to enter or place an order but hasn't given every customer, product and quantity, or asks for a form. " +
-        "It records nothing by itself: the order is saved only when the user presses the form's button. In chat apps " +
-        "without widgets it lists the customers and products so you can ask which ones, then use create_order.",
+        "Shows a new-order form. Use it when the user wants to enter, add, place or take a new order and hasn't given " +
+        "the customer, every product and every quantity, or asks for a form: 'I want to enter an order', 'new order " +
+        "for Indus Mart', 'let me fill in an order'. In the form the user picks a customer and products, sets " +
+        "quantities, sees the total at today's list prices and records the order with one click. It records nothing " +
+        "by itself: the order is saved only when the user presses the form's button, so don't call create_order after " +
+        "it. In chat apps without widgets it lists the customers and products so you can ask which ones, then use " +
+        "create_order. When the user already said the customer, products and quantities, use create_order instead. " +
+        "Not for looking at orders (list_orders) or totals (get_sales_summary).",
       inputSchema: z.object({}).strict(),
       outputSchema: orderFormOutput,
       annotations: READ_ONLY,
@@ -416,11 +425,12 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
       description:
         "Record a new order for the signed-in user's company: one existing customer and one or more existing products " +
         "with whole-number quantities. Each line takes the product's current list price, the order is dated today, and " +
-        "the signed-in user is recorded as its creator. Use only when the user clearly asks to record or place an order, " +
-        "and confirm the customer, products and quantities with them first. Calling it twice records two orders. If the " +
-        "user hasn't said everything, or wants to fill it in themselves, use open_order_form instead. It also runs when " +
-        "the user presses Record order in that form. It can't create customers or products, change prices, or edit or " +
-        "delete orders.",
+        "the signed-in user is recorded as its creator. Use it only when the user has said the customer, every product " +
+        "and every quantity in the chat ('record 10 Green Tea and 5 Crisps for Shop A'), and confirm them first. If " +
+        "anything is missing, or the user wants to fill it in themselves, use open_order_form instead. The order form " +
+        "calls this tool itself when the user presses Record order, so never call it again for an order the form " +
+        "recorded. Calling it twice records two orders. It can't create customers or products, change prices, or edit " +
+        "or delete orders.",
       inputSchema: createOrderInput,
       outputSchema: createdOrderSchema,
       annotations: CREATES,

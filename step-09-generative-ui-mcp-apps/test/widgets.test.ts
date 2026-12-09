@@ -93,6 +93,37 @@ describe("list_orders shows the OrdersTable widget", () => {
   });
 });
 
+describe("descriptions that let the model pick the right widget", () => {
+  // The model chooses a tool from its description alone. Each widget tool must
+  // open with what it shows and send the other two kinds of request elsewhere.
+  const WIDGET_TOOLS = {
+    list_orders: { shows: "Shows an interactive orders table", elsewhere: ["get_sales_summary", "open_order_form"] },
+    get_sales_summary: { shows: "Shows a bar chart", elsewhere: ["list_orders", "open_order_form"] },
+    open_order_form: { shows: "Shows a new-order form", elsewhere: ["list_orders", "get_sales_summary", "create_order"] },
+  } as const;
+
+  it.each(Object.entries(WIDGET_TOOLS))("%s says what it shows first and names the other tools", async (name, { shows, elsewhere }) => {
+    const { tools } = await rpc("tools/list", {});
+    const description: string = tools.find((t: { name: string }) => t.name === name).description;
+    expect(description.startsWith(shows)).toBe(true);
+    for (const other of elsewhere) expect(description).toContain(other);
+  });
+
+  it("sends the charted questions from answer_business_question to get_sales_summary, and orders to list_orders", async () => {
+    const { tools } = await rpc("tools/list", {});
+    const description: string = tools.find((t: { name: string }) => t.name === "answer_business_question").description;
+    expect(description).toContain("prefer get_sales_summary");
+    expect(description).toContain("list_orders");
+  });
+
+  it("tells the model not to record an order twice after the form", async () => {
+    const { tools } = await rpc("tools/list", {});
+    const describe = (n: string): string => tools.find((t: { name: string }) => t.name === n).description;
+    expect(describe("open_order_form")).toContain("don't call create_order after it");
+    expect(describe("create_order")).toContain("never call it again for an order the form recorded");
+  });
+});
+
 describe("OrderForm: open_order_form, then create_order called back through the host", () => {
   // A fresh company with the fixture's catalog (Shop A, Shop B; Green Tea 700, Black Tea 500, Crisps 100, Cake 300).
   let formToken = "";
