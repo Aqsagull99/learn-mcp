@@ -1,6 +1,6 @@
 # Step 07 notes: multi-tenant MCP server
 
-**Live MCP URL:** not deployed yet.
+**Live MCP URL:** https://learn-mcp-step-07.aqsagull.workers.dev/mcp
 
 ## This step's own resources
 
@@ -8,7 +8,7 @@ Nothing is shared with step 6, so step 6 stays live while it is graded.
 
 | Resource | Name | Notes |
 | --- | --- | --- |
-| Worker | `learn-mcp-step-07` | not deployed yet |
+| Worker | `learn-mcp-step-07` | deployed 2026-12-09; its `BETTER_AUTH_SECRET` is in the git-ignored `.secrets.step-07` |
 | D1 (sign-in data) | `learn-mcp-step-07-auth` | migrations `0001_auth` and `0002_tenants` applied, remote and local |
 | Neon branch, production | `step-07` | made from `step-06` |
 | Neon branch, dev | `step-07-dev` | made from `step-06-dev` |
@@ -27,13 +27,26 @@ Nothing is shared with step 6, so step 6 stays live while it is graded.
 4. **Tenant router**: `databaseFor(ctx)` sends shared companies to `HYPERDRIVE` and an enterprise company to its own binding, and fails closed when a binding is wrong. I chose the dedicated database in the same Neon project, not a separate project. `npm run db:migrate:all` migrates every tenant database. No tool file mentions a tier. A planted bug (fall back to the shared database) was caught. 128 tests passed.
 5. **Company tools**: `list_my_companies` (switching company means reconnecting), `get_company_settings`, and admin-only `update_company_settings`, `invite_member` and `remove_member`. Settings live in Neon (`company_settings`, migration 0008, with row-level security) and are cached in KV under `org:<orgId>:settings`, cleared on update. Invitations are accepted on `/accept-invitation`, only by a signed-in user whose verified email matches; the server sends no email. The data matrix caught TRUNCATE on the new table; migration 0009 fixed it. A planted bug (cache not cleared) was caught. 144 tests passed.
 6. **Cross-tenant suite** (`test/tenancy/cross-tenant.test.ts`): company A on the shared tier and company B on the dedicated tier try to reach each other through every tool, guessed order ids (cursors), KV keys, resource and prompt URIs, queries with their `WHERE` removed (row-level security still blocks them), switching company, and access after removal. Every attempt failed. Two planted bugs (company from a header, KV key without the company) were caught. Results are in `TENANCY.md`, section 6. 160 tests passed.
+7. **Deployed** with `npx wrangler deploy --secrets-file .secrets.step-07` (a new secret, not the local one). Checked live: the pages and OAuth metadata answer 200, `/mcp` without a token answers 401, `/accept-invitation` refuses another site (403) and a request without a session (401), and `npm run check:sign-up` passed 3 of 3. Step 6 is still live.
+8. **Live data and a dedicated-database option for seeding.** Signed up on the live server in Claude (shared tier, role admin) and copied the demo sales into my company on production: 8 categories, 12 customers, 15 products, 306 orders, 762 order items and 756 flat sales rows. `seed-my-company.mjs` now takes an optional database name (`ACME`), so an enterprise company's demo data goes into its own database. One email gives one user and one company, whatever the client, so a second company needs a second email. `claude.png` shows Claude asking for another company's orders (`org_demo`): `list_orders` has no company field, so it returned only my own 306 orders. The first ChatGPT screenshots came from the step 5 server (its user was in `learn-mcp-step-05-auth`), I connected ChatGPT to this step's URL. `chatgpt.png` shows `who_am_i` there returning the same user and company as in Claude, because one sign-in gives one company whatever the client.
 
 ## Commands for this step
 
 - `npm run db:migrate:all` (dev) and `npm run db:migrate:all -- .secrets.db-prod` (production): the same migrations on every tenant database.
 - `npm run db:connector-password` (dev) and `npm run db:connector-password -- .secrets.db-prod`: a new connector password for the branch. After a production rotation, update **both** Hyperdrive configs, because the password belongs to the branch.
 - `npm run migrate:remote`: D1 sign-in migrations on the deployed database.
+- `npx wrangler deploy --secrets-file .secrets.step-07`: deploy with the production secret (only the first time, or to change it; a later `npm run deploy` keeps it).
+- `npm run db:seed-mine -- <myOrgId> .secrets.db-prod`: copy the demo sales into my own company on production (the company id comes from `who_am_i`).
+- `npm run db:seed-mine -- <orgId> .secrets.db-prod ACME`: the same for an enterprise company, into its dedicated database (`OWNER_DATABASE_URL_ACME`).
 - To let an invited person accept (this server verifies no email): check who they are, then mark their email verified, for example `npx wrangler d1 execute DB --remote --command "update \"user\" set \"emailVerified\" = 1 where \"email\" = 'person@example.com'"`.
+
+## Reflection
+
+**What I learned:** I learned how to build a multi-tenant MCP server that serves multiple companies while keeping their data separate. I understood tenant context, shared and dedicated databases, row-level security, and tenant-scoped KV keys.
+
+**What was challenging, and how I got past it:** Understanding tenant routing and maintaining the correct company context across requests was challenging. I worked through these challenges by adding negative tests and planting bugs to check whether the security tests could detect isolation failures.
+
+**What I will learn next on my own:** I want to learn more about PostgreSQL security, Better Auth Organization and SSO plugins, and how to maintain tenant isolation in background jobs, queues, and workflows.
 
 ## Practice questions: answer key
 

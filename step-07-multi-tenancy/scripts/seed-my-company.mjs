@@ -4,9 +4,13 @@
 // Usage:
 //   npm run db:seed-mine -- <yourOrgId>                    into the dev branch (.secrets.db-dev)
 //   npm run db:seed-mine -- <yourOrgId> .secrets.db-prod   into the production branch
+//   npm run db:seed-mine -- <orgId> .secrets.db-prod ACME  into a dedicated (enterprise) database
 //
-// It runs as the owner role (OWNER_DATABASE_URL), because the Worker's
-// connector role may only add orders, not customers or products.
+// It runs as the owner role (OWNER_DATABASE_URL, or OWNER_DATABASE_URL_<NAME>
+// for a dedicated database), because the Worker's connector role may only add
+// orders, not customers or products. The demo company is copied inside the
+// same database, so every tenant database holds the org_demo rows (migrations
+// put them there).
 //
 // Find your company id with the who_am_i tool once you are signed in to this
 // step's server. The id is typed here by you, on your machine. No MCP tool
@@ -19,7 +23,7 @@ import { parseEnv } from "node:util";
 import pg from "pg";
 
 const DEMO = "org_demo";
-const [orgId, envFile = ".secrets.db-dev"] = process.argv.slice(2);
+const [orgId, envFile = ".secrets.db-dev", databaseName] = process.argv.slice(2);
 
 if (!orgId || !/^[A-Za-z0-9_-]{6,64}$/.test(orgId) || orgId === DEMO) {
   console.error("Give your company id (from who_am_i), for example: npm run db:seed-mine -- AbC123xyz");
@@ -29,9 +33,14 @@ if (!existsSync(envFile)) {
   console.error(`${envFile} not found.`);
   process.exit(1);
 }
-const connectionString = parseEnv(readFileSync(envFile, "utf8")).OWNER_DATABASE_URL;
+if (databaseName !== undefined && !/^[A-Z0-9_]+$/.test(databaseName)) {
+  console.error("The database name is the suffix of OWNER_DATABASE_URL_<NAME>, for example ACME.");
+  process.exit(1);
+}
+const variable = databaseName ? `OWNER_DATABASE_URL_${databaseName}` : "OWNER_DATABASE_URL";
+const connectionString = parseEnv(readFileSync(envFile, "utf8"))[variable];
 if (!connectionString) {
-  console.error(`OWNER_DATABASE_URL is missing in ${envFile}.`);
+  console.error(`${variable} is missing in ${envFile}.`);
   process.exit(1);
 }
 
