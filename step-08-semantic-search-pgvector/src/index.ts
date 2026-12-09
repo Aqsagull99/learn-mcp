@@ -1,0 +1,155 @@
+import { requireMcpAuth } from "@better-auth/mcp";
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
+import { env } from "cloudflare:workers";
+import { z } from "zod";
+import { registerAccountTools } from "./account-tools";
+import { type Auth, createAuth } from "./auth";
+import { registerCompanyTools } from "./company-tools";
+import { acceptInvitation, InvitationError } from "./members";
+import { registerOrderTools } from "./order-tools";
+import { acceptInvitationPage, consentPage, selectCompanyPage, signInPage } from "./pages";
+import { registerPolicyTools } from "./policy-tools";
+import { registerSalesTools } from "./sales-tools";
+import { resolveTenant, type TenantContext, TenantError } from "./tenant";
+
+/**
+ * Builds a fresh MCP server. The handler calls this once for every request,
+ * so each request gets its own server and nothing leaks from one caller to
+ * the next. The tenant context arrives with the request (as authInfo), built
+ * by the tenant module from a verified token, never from a tool argument, and
+ * every tool, resource and prompt registered here receives that one context.
+ */
+function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknown> } }): McpServer {
+  const ctx = authInfo?.extra?.tenant as TenantContext | undefined;
+  // Unreachable through /mcp, which resolves the tenant first; this stops a wiring mistake.
+  if (!ctx) throw new Error("No tenant context for this request.");
+
+  const server = new McpServer({ name: "learn-mcp-step-08", version: "0.1.0" });
+  // D1 answers who you are; Neon answers questions about the company's sales.
+  registerAccountTools(server, ctx, env.DB);
+  // The tenant module picks the company's database; tools never see a connection string.
+  registerSalesTools(server, ctx);
+  registerOrderTools(server, ctx);
+  // Search by meaning (step 8): the company's policies and product descriptions, with pgvector.
+  registerPolicyTools(server, ctx);
+  // Company settings (Neon, cached in KV) and members (Better Auth's tables in D1).
+  registerCompanyTools(server, ctx, {
+    db: env.DB,
+    cache: env.SETTINGS_CACHE,
+    adapter: async () => (await createAuth({ database: env.DB, baseURL: env.BETTER_AUTH_URL, secret: env.BETTER_AUTH_SECRET }).$context).adapter,
+    baseURL: env.BETTER_AUTH_URL,
+  });
+  return server;
+}
+
+const acceptBody = z.object({ invitationId: z.string().min(1).max(100) }).strict();
+
+/**
+ * POST /accept-invitation: the invitee accepts, from the signed-in page. It
+ * needs the browser session (not an OAuth token), a request from this site
+ * only, and a verified email that matches the invitation (src/members.ts).
+ */
+async function handleAcceptInvitation(request: Request, makeAuth: () => Auth, origin: string): Promise<Response> {
+  // A cookie is sent with any site's form post, so only this site's pages may call it.
+  // Checked before Better Auth is built: building it starts database work, and a
+  // request that returns before that work ends leaves later requests hanging.
+  if (request.headers.get("origin") !== origin) return Response.json({ message: "Open the invitation link on this site." }, { status: 403 });
+
+  const auth = makeAuth();
+  const { adapter } = await auth.$context;
+  const session = await auth.api.getSession({ headers: request.headers });
+  if (!session) return Response.json({ message: "Sign in first, with the email the invitation was sent to." }, { status: 401 });
+
+  const body = acceptBody.safeParse(await request.json().catch(() => null));
+  if (!body.success) return Response.json({ message: "This invitation link is incomplete. Open the whole link again." }, { status: 400 });
+
+  try {
+    const joined = await acceptInvitation(adapter, session.user, body.data.invitationId);
+    return Response.json({
+      companyName: joined.companyName,
+      role: joined.role,
+      message: `You joined ${joined.companyName} as ${joined.role}. To work there, disconnect Stockroom in your AI assistant, connect again and choose ${joined.companyName}.`,
+    });
+  } catch (error) {
+    if (error instanceof InvitationError) return Response.json({ message: error.message }, { status: error.status });
+    throw error;
+  }
+}
+
+// Created once, when the Worker starts. It holds no request data: it only
+// knows how to call createServer() for each request that reaches /mcp.
+const mcpHandler = createMcpHandler(createServer, { route: "/mcp" });
+
+const PAGES: Record<string, () => Response> = {
+  "/sign-in": signInPage,
+  "/select-company": selectCompanyPage,
+  "/consent": consentPage,
+};
+
+export default {
+  async fetch(request, env): Promise<Response> {
+    const url = new URL(request.url);
+    // Built only for requests that need it. Building it starts database work,
+    // and a request that ends before that work finishes left later requests
+    // hanging in our tests (for example after loading a page).
+    const makeAuth = () =>
+      createAuth({ database: env.DB, baseURL: env.BETTER_AUTH_URL, secret: env.BETTER_AUTH_SECRET });
+
+    if (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/.well-known/")) {
+      return makeAuth().handler(request);
+    }
+
+    if (request.method === "GET" && PAGES[url.pathname]) {
+      return PAGES[url.pathname]();
+    }
+
+    if (url.pathname === "/accept-invitation") {
+      if (request.method === "GET") return acceptInvitationPage();
+      if (request.method === "POST") return handleAcceptInvitation(request, makeAuth, new URL(env.BETTER_AUTH_URL).origin);
+      return new Response("Method not allowed", { status: 405 });
+    }
+
+    if (url.pathname === "/mcp") {
+      // requireMcpAuth checks the token's signature, issuer, audience (this /mcp)
+      // and expiry. Without a valid token it answers 401 and tells the client
+      // where to sign in.
+      const protectedMcp = requireMcpAuth(
+        makeAuth(),
+        async (req, claims) => {
+          // One tenant context per request: company and user from the token,
+          // membership, role and tier from D1 on this very request.
+          let tenant: TenantContext;
+          try {
+            tenant = await resolveTenant(env.DB, claims, crypto.randomUUID());
+          } catch (error) {
+            if (error instanceof TenantError) return Response.json({ error: error.message }, { status: error.status });
+            throw error;
+          }
+          // The MCP handler checks the Host header, which a Worker request doesn't carry.
+          const forwarded = new Request(req, { headers: new Headers(req.headers) });
+          forwarded.headers.set("host", url.host);
+          return mcpHandler.fetch(forwarded, {
+            authInfo: {
+              token: "", // never needed by the tools, so not passed on
+              clientId: String(claims.azp ?? claims.client_id ?? ""),
+              scopes: String(claims.scope ?? "").split(" ").filter(Boolean),
+              extra: { tenant },
+            },
+          });
+        },
+        { resource: `${env.BETTER_AUTH_URL}/mcp` },
+      );
+      return protectedMcp(request);
+    }
+
+    // A friendly hint for anyone who opens the Worker's URL in a browser.
+    if (url.pathname === "/") {
+      return new Response("learn-mcp-step-08 is running. Connect your MCP client to /mcp.\n", {
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+
+    return new Response("Not found", { status: 404 });
+  },
+} satisfies ExportedHandler<Env>;

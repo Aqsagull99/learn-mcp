@@ -1,0 +1,25 @@
+# Copy this file to .dev.vars (git ignores it) and replace the secret with your own.
+# Generate one: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+BETTER_AUTH_SECRET=replace-me-with-your-own-random-value
+BETTER_AUTH_URL=http://localhost:8787
+
+# The Worker has no DATABASE_URL: it reaches Neon only through the HYPERDRIVE binding.
+# This step keeps its database strings in other git-ignored files (never paste them
+# into a chat or commit them). Use sslmode=verify-full and no channel_binding=require.
+#
+# .secrets.db-dev    the step-08-dev branch, direct (non-pooler) host
+#   OWNER_DATABASE_URL=postgresql://neondb_owner:password@your-endpoint.region.aws.neon.tech/neondb?sslmode=verify-full
+#   CONNECTOR_DATABASE_URL=...   written by "npm run db:connector-password"
+#   OWNER_DATABASE_URL_ACME=...  the enterprise company's own database (stockroom_acme), same host
+#   CONNECTOR_DATABASE_URL_ACME=...   written by "npm run db:connector-password"
+#
+# .secrets.db-prod   the step-08 production branch, the same four lines
+#
+# .env               read by wrangler dev, written by "npm run db:connector-password"
+#   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://stockroom_connector:password@your-endpoint...
+#   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ACME=postgresql://stockroom_connector:password@your-endpoint.../stockroom_acme
+#
+# .secrets.workers-ai   read by "npm run embed" and "npm run eval:retrieval" on your machine (never by wrangler)
+#   CLOUDFLARE_ACCOUNT_ID=your-32-character-account-id
+#   WORKERS_AI_API_TOKEN=a token with Workers AI Read and Edit, on this account only
+#   (Not CLOUDFLARE_API_TOKEN: wrangler would pick that name up and use it for deploys too.)

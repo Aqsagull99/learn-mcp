@@ -1,0 +1,5 @@
+{
+  "about": "The numbers the retrieval question set (evals/retrieval.json) must not drop below, per embeddings model. npm test checks the test embedder's (test/retrieval.test.ts); npm run eval:retrieval checks bge-m3's and exits with an error if they drop. The test embedder only matches words, so it misses the questions asked in other words; it measures the wiring (company, citation, threshold), not the model. Raise a number when a change improves it; never lower one without a reason in NOTES.md.",
+  "test-lexicon-v1": { "found": 6, "answerable": 10, "abstained": 2, "offTopic": 2, "threshold": 0.3, "measured": "2026-12-09" },
+  "@cf/baai/bge-m3": { "found": 10, "answerable": 10, "abstained": 2, "offTopic": 2, "threshold": 0.52, "measured": "2026-12-09" }
+}
