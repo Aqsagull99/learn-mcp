@@ -1,6 +1,6 @@
-# Step 07 notes: multi-tenant MCP server
-
 **Live MCP URL:** https://learn-mcp-step-07.aqsagull.workers.dev/mcp
+
+# Step 07 notes: multi-tenant MCP server
 
 ## This step's own resources
 

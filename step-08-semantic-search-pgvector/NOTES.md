@@ -1,6 +1,6 @@
-# Step 08 notes: search by meaning with pgvector
-
 **Live MCP URL:** https://learn-mcp-step-08.aqsagull.workers.dev/mcp
+
+# Step 08 notes: search by meaning with pgvector
 
 ## This step's own resources
 

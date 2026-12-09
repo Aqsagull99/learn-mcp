@@ -1,6 +1,6 @@
-# Step 06 notes: production data tools on Neon
-
 **Live MCP URL:** https://learn-mcp-step-06.aqsagull.workers.dev/mcp
+
+# Step 06 notes: production data tools on Neon
 
 ## Branches: one per environment
 
