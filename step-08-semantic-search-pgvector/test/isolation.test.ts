@@ -123,6 +123,7 @@ describe("constraints", () => {
       "0008_company_settings.sql",
       "0009_settings_no_truncate.sql",
       "0010_policy_passages.sql",
+      "0011_search_indexes.sql",
     ]);
   });
 });

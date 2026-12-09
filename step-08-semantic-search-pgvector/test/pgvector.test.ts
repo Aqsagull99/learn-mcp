@@ -128,3 +128,29 @@ describe("product descriptions", () => {
     expect(message).toContain("products_embedding_has_model");
   });
 });
+
+describe("migration 0011: search indexes", () => {
+  it.each([
+    ["shared", connectorUrl],
+    ["dedicated", dedicatedConnectorUrl],
+  ])("gives the connector iterative HNSW scans, so a company filter can't empty the result (%s)", async (_where, url) => {
+    await withClient(url, async (client: Client) => {
+      // The setting is pgvector's, so it shows once the extension is loaded in the session.
+      await client.query("select '[1]'::vector");
+      const { rows } = await client.query<{ value: string }>("select current_setting('hnsw.iterative_scan') as value");
+      expect(rows[0].value).toBe("strict_order");
+    });
+  });
+
+  it.each([
+    ["shared", ownerUrl],
+    ["dedicated", dedicatedOwnerUrl],
+  ])("has the product vector and words indexes (%s)", async (_where, url) => {
+    await withClient(url, async (client: Client) => {
+      const { rows } = await client.query<{ indexname: string }>(
+        "select indexname from pg_indexes where tablename = 'products' and indexname in ('products_description_embedding_idx', 'products_words_idx') order by 1",
+      );
+      expect(rows.map((r) => r.indexname)).toEqual(["products_description_embedding_idx", "products_words_idx"]);
+    });
+  });
+});

@@ -25,6 +25,8 @@ export interface RetrievalQuestion {
   set: string;
   question: string;
   expected: "abstain" | { document_id: string; line: number }[];
+  /** When and why a question was added after the first set. */
+  added?: string;
 }
 export interface RetrievalScore {
   found: number;

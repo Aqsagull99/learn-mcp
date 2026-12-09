@@ -1,35 +1,76 @@
 {
-  "about": "The retrieval question set for search_sales_policy (book lesson 19.16). Six questions per company: five the policies answer, each with the passage (document and line) that answers it, and one off-topic question the search must abstain on. 'shared' is the policy set in policies/shared (a shared-tier company), 'acme' the set in policies/acme (the enterprise company in its own database). A question counts as found when one of its expected passages is in the top three the tool returns. Several questions use words the policy does not (rep, money back, brand-new, sending back), so only a search by meaning can find them. Change a question only with a reason in NOTES.md, and keep evals/baseline.json in step.",
+  "about": "The retrieval question set for search_sales_policy (book lesson 19.16). Seven questions per company: six the policies answer, each with the passage (document and line) that answers it, and one off-topic question the search must abstain on. 'shared' is the policy set in policies/shared (a shared-tier company), 'acme' the set in policies/acme (the enterprise company in its own database). A question counts as found when one of its expected passages is in the top three the tool returns. Several questions use words the policy does not (rep, money back, brand-new, sending back), so only a search by meaning can find them. Questions from real tests that went wrong are added, with an 'added' note. Change a question only with a reason in NOTES.md, and keep evals/baseline.json in step.",
   "questions": [
     {
       "id": "shared-own-discount",
       "set": "shared",
       "question": "How much off can a rep give without checking with the manager?",
-      "expected": [{ "document_id": "discounts", "line": 4 }]
+      "expected": [
+        {
+          "document_id": "discounts",
+          "line": 4
+        }
+      ]
     },
     {
       "id": "shared-new-customer-20",
       "set": "shared",
       "question": "Can I give a new customer 20% off their first order?",
-      "expected": [{ "document_id": "discounts", "line": 7 }, { "document_id": "discounts", "line": 6 }]
+      "expected": [
+        {
+          "document_id": "discounts",
+          "line": 7
+        },
+        {
+          "document_id": "discounts",
+          "line": 6
+        }
+      ]
     },
     {
       "id": "shared-juice-money-back",
       "set": "shared",
       "question": "Can a shop get its money back for juice cartons it already received?",
-      "expected": [{ "document_id": "returns", "line": 8 }]
+      "expected": [
+        {
+          "document_id": "returns",
+          "line": 8
+        }
+      ]
     },
     {
       "id": "shared-cash-refund",
       "set": "shared",
       "question": "Do we give refunds in cash?",
-      "expected": [{ "document_id": "returns", "line": 7 }]
+      "expected": [
+        {
+          "document_id": "returns",
+          "line": 7
+        }
+      ]
     },
     {
       "id": "shared-days-to-pay",
       "set": "shared",
       "question": "How many days does a customer have to settle an invoice?",
-      "expected": [{ "document_id": "credit-terms", "line": 5 }]
+      "expected": [
+        {
+          "document_id": "credit-terms",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "id": "shared-first-time-shop",
+      "set": "shared",
+      "question": "A shop is buying from us for the first time and wants 20% off. Can I give it to them?",
+      "expected": [
+        {
+          "document_id": "discounts",
+          "line": 7
+        }
+      ],
+      "added": "2026-12-09, beside acme-first-time-shop, so both companies are asked the same real question"
     },
     {
       "id": "shared-off-topic",
@@ -41,31 +82,72 @@
       "id": "acme-own-discount",
       "set": "acme",
       "question": "What discount can a salesperson give on their own?",
-      "expected": [{ "document_id": "discounts", "line": 4 }]
+      "expected": [
+        {
+          "document_id": "discounts",
+          "line": 4
+        }
+      ]
     },
     {
       "id": "acme-brand-new-customer",
       "set": "acme",
       "question": "Can a brand-new customer get a discount on their first order?",
-      "expected": [{ "document_id": "discounts", "line": 7 }]
+      "expected": [
+        {
+          "document_id": "discounts",
+          "line": 7
+        }
+      ]
     },
     {
       "id": "acme-sending-back-fee",
       "set": "acme",
       "question": "Is there a charge for sending back goods that are not faulty?",
-      "expected": [{ "document_id": "returns", "line": 9 }]
+      "expected": [
+        {
+          "document_id": "returns",
+          "line": 9
+        }
+      ]
     },
     {
       "id": "acme-report-fault",
       "set": "acme",
       "question": "How quickly must a customer tell us about a damaged batch?",
-      "expected": [{ "document_id": "returns", "line": 6 }]
+      "expected": [
+        {
+          "document_id": "returns",
+          "line": 6
+        }
+      ]
     },
     {
       "id": "acme-cheque",
       "set": "acme",
       "question": "Can a customer pay us by cheque?",
-      "expected": [{ "document_id": "credit-terms", "line": 8 }, { "document_id": "discounts", "line": 9 }]
+      "expected": [
+        {
+          "document_id": "credit-terms",
+          "line": 8
+        },
+        {
+          "document_id": "discounts",
+          "line": 9
+        }
+      ]
+    },
+    {
+      "id": "acme-first-time-shop",
+      "set": "acme",
+      "question": "A shop is buying from us for the first time and wants 20% off. Can I give it to them?",
+      "expected": [
+        {
+          "document_id": "discounts",
+          "line": 7
+        }
+      ],
+      "added": "2026-12-09, from a real test in ChatGPT: this rule came fifth, so the answer said up to 10% instead of no discount"
     },
     {
       "id": "acme-off-topic",

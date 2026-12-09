@@ -31,10 +31,10 @@ beforeAll(async () => {
 });
 
 describe("the retrieval question set", () => {
-  it("has six questions per company: five the policies answer and one off-topic", () => {
+  it("has at least six questions per company: answerable ones and exactly one off-topic", () => {
     for (const set of ["shared", "acme"]) {
       const mine = questions.filter((q) => q.set === set);
-      expect(mine).toHaveLength(6);
+      expect(mine.length).toBeGreaterThanOrEqual(6);
       expect(mine.filter((q) => q.expected === "abstain")).toHaveLength(1);
     }
     expect(new Set(questions.map((q) => q.id)).size).toBe(questions.length);
