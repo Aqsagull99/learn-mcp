@@ -12,6 +12,11 @@ import { parameterCount } from "../../src/tool-helpers";
 import { TEST_MODEL, testEmbed, toVectorLiteral } from "../../scripts/retrieval-lib.mjs";
 import { callTool, companyOf, connect, mcp, ORIGIN, signUp } from "../oauth";
 import { asDedicatedOwnerFor, asOwnerFor, connectorUrl } from "../test-env";
+import { WIDGET_HTML, type WidgetName } from "../../dist/widgets/index";
+import { widgetUri } from "../../src/widgets";
+
+/** Every widget's ui:// address, sorted: the only resources the server may list. */
+const WIDGET_URIS = (Object.keys(WIDGET_HTML) as WidgetName[]).map(widgetUri).sort();
 
 // The cross-tenant suite (step 7): two companies on different tiers.
 //   A  shared tier: its rows in the shared database, kept apart by row-level security.
@@ -234,8 +239,9 @@ describe.each([
 
   it("can't reach the other company through a resource or prompt URI", async () => {
     const [actor, victim] = pair();
-    // This server registers no resources and no prompts. Guessed URIs, in the
-    // shapes earlier steps and later ones use, must return nothing of the victim.
+    // This server registers no prompts, and its only resources are the widgets
+    // (step 9), the same HTML for every company. Guessed URIs, in the shapes
+    // earlier steps and later ones use, must return nothing of the victim.
     const uris = [
       `notes://${victim.orgId}/1`,
       `note://${victim.userId}/1`,
@@ -248,7 +254,7 @@ describe.each([
       const response = await mcp(actor.token, "resources/read", { uri }, uri);
       const body = await response.text();
       expect(holds(body, victim.marker), uri).toBe(false);
-      // Today the server has no resources, so this is "Method not found"; a resource added later must still refuse.
+      // None of these is a registered resource, so each is refused; a resource added later must still refuse.
       expect(JSON.parse(body), uri).toHaveProperty("error");
     }
     for (const [method, params] of [
@@ -259,8 +265,21 @@ describe.each([
     ] as const) {
       const body = await (await mcp(actor.token, method, params, "name" in params ? params.name : undefined)).text();
       expect(holds(body, victim.marker), method).toBe(false);
+      expect(body, method).not.toContain(victim.orgId);
+      expect(body, method).not.toContain(victim.userId);
       const parsed = JSON.parse(body.replace(/^[\s\S]*?data: /, "").split("\n")[0] || body) as { result?: Record<string, unknown[]> };
-      for (const list of Object.values(parsed.result ?? {})) if (Array.isArray(list)) expect(list, method).toEqual([]);
+      for (const [key, list] of Object.entries(parsed.result ?? {})) {
+        if (!Array.isArray(list)) continue;
+        // resources/list may hold the widgets and nothing else; every other list stays empty.
+        const allowed = method === "resources/list" && key === "resources" ? WIDGET_URIS : [];
+        expect((list as { uri?: string }[]).map((item) => item.uri).sort(), method).toEqual(allowed);
+      }
+    }
+    // Reading each widget as the actor gives the same HTML everyone gets, with nothing of the victim in it.
+    for (const uri of WIDGET_URIS) {
+      const body = await (await mcp(actor.token, "resources/read", { uri }, uri)).text();
+      expect(holds(body, victim.marker), uri).toBe(false);
+      expect(body, uri).not.toContain(victim.orgId);
     }
   });
 });

@@ -12,6 +12,7 @@ import { acceptInvitationPage, consentPage, selectCompanyPage, signInPage } from
 import { registerPolicyTools } from "./policy-tools";
 import { registerSalesTools } from "./sales-tools";
 import { resolveTenant, type TenantContext, TenantError } from "./tenant";
+import { registerWidgets } from "./widgets";
 
 /**
  * Builds a fresh MCP server. The handler calls this once for every request,
@@ -40,6 +41,8 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
     adapter: async () => (await createAuth({ database: env.DB, baseURL: env.BETTER_AUTH_URL, secret: env.BETTER_AUTH_SECRET }).$context).adapter,
     baseURL: env.BETTER_AUTH_URL,
   });
+  // MCP Apps widgets (step 9): React UI served as ui:// resources. They hold no data.
+  registerWidgets(server);
   return server;
 }
 
