@@ -1,9 +1,12 @@
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { Client } from "pg";
 import { z } from "zod";
+import { listOrdersOutput, type Order } from "./order-shapes";
 import { IN_RANGE, QUESTIONS } from "./questions";
 import { forTenant, type TenantContext } from "./tenant";
 import { dateRangeError, isoDate, READ_ONLY, type Row, rowSchema, safely, ToolInputError, toolError } from "./tool-helpers";
+import { widgetUri } from "./widgets";
 
 /*
  * list_orders and get_sales_summary: browsing a company's orders a page at a
@@ -91,14 +94,41 @@ function decodeCursor(text: string): Cursor | null {
 const containsPattern = (text: string | undefined) =>
   text === undefined ? null : `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
-const orderSchema = z.object({
-  order_id: z.number(),
-  order_date: z.string(),
-  customer: z.string(),
-  city: z.string(),
-  items: z.string().describe("Each product with its quantity, for example 'Green Tea x2, Crisps x10'."),
-  total: z.number(),
-});
+/**
+ * The most a list_orders result may weigh, counting its text and its structured
+ * copy. Claude's hosts cut a tool result at about 150,000 characters and then
+ * pass the widget a note instead of the data (build-mcp-app skill, payload
+ * budgeting). 50 short orders are about 10,000, but 50 orders of 20 long
+ * product names each could pass the cap, so a page that would is made shorter
+ * and the rest moves to the next page: nothing is cut out of an order.
+ */
+export const RESULT_BUDGET = 120_000;
+
+/**
+ * One page of orders as a tool result: a short text for the model and the same
+ * page as structuredContent for the OrdersTable widget. rows holds up to
+ * limit + 1 orders (the extra one only says another page exists). If the page
+ * is over RESULT_BUDGET it loses orders from its end, and the cursor points
+ * after the last order kept, so they come on the next page.
+ */
+export function listOrdersResult(rows: Order[], limit: number, matching: { orders: number; revenue: number }, laterPage: boolean) {
+  const build = (count: number) => {
+    const orders = rows.slice(0, count);
+    const last = orders.at(-1);
+    const nextCursor = rows.length > count && last ? encodeCursor({ d: last.order_date, id: last.order_id }) : null;
+    const lines = orders.map((o) => `- #${o.order_id} ${o.order_date} ${o.customer} (${o.city}): ${o.items} = ${o.total}`);
+    const text =
+      `${matching.orders} order(s) match, revenue ${matching.revenue}. Showing ${orders.length}` +
+      `${laterPage ? " (a later page)" : ""}:\n${lines.join("\n") || "(no orders)"}` +
+      (nextCursor ? `\nMore orders: call again with cursor "${nextCursor}".` : "\nThis is the last page.");
+    return { content: [{ type: "text" as const, text }], structuredContent: { orders, nextCursor, matching } };
+  };
+  let count = Math.min(limit, rows.length);
+  let result = build(count);
+  // One order always stays, so the user can still page on, however long it is.
+  while (count > 1 && JSON.stringify(result).length > RESULT_BUDGET) result = build(--count);
+  return result;
+}
 
 // ---------- get_sales_summary ----------
 
@@ -214,16 +244,22 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
   // Read tools run in a READ ONLY transaction with the company set; create_order in a writable one.
   const run = <T>(work: (client: Client) => Promise<T>) => forTenant(ctx, work, { readOnly: true });
 
-  server.registerTool(
+  registerAppTool(
+    server,
     "list_orders",
     {
       title: "List orders",
+      // MCP Apps: a host that supports it shows the OrdersTable widget with the
+      // result; any other host ignores _meta and shows the text content as before.
+      _meta: { ui: { resourceUri: widgetUri("orders-table") } },
       description:
         "List the signed-in user's company orders, newest first, one page at a time: each order's id, date, " +
         "customer, city, products with quantities, and total. Filter by date range, by customer name or by product " +
         "name (each matches part of the name, ignoring case). Every page also says how many orders match in all and " +
         "their revenue. If nextCursor is not null and the user wants more, call again with the same filters and " +
-        "that cursor. For totals by month, product or customer use get_sales_summary instead of paging through everything.",
+        "that cursor. In chat apps that show widgets, the result also appears as an interactive orders table with a " +
+        "'Load more' button, so summarise in your reply instead of repeating every order. For totals by month, " +
+        "product or customer use get_sales_summary instead of paging through everything.",
       inputSchema: z
         .object({
           from: isoDate.optional().describe("Only orders on or after this date, for example 2026-01-01."),
@@ -234,11 +270,7 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
           cursor: z.string().max(200).optional().describe("The nextCursor from the previous page. Leave out for the first page."),
         })
         .strict(),
-      outputSchema: z.object({
-        orders: z.array(orderSchema),
-        nextCursor: z.string().nullable().describe("Pass this back for the next page; null when this is the last page."),
-        matching: z.object({ orders: z.number(), revenue: z.number() }).describe("All orders that match the filters, not just this page."),
-      }),
+      outputSchema: listOrdersOutput,
       annotations: READ_ONLY,
     },
     async ({ from, to, customer, product, limit, cursor }) => {
@@ -253,23 +285,14 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
       const filters = [orgId, from ?? null, to ?? null, containsPattern(customer), containsPattern(product)];
       const result = await safely(() =>
         run(async (client) => ({
-          rows: (await client.query<z.infer<typeof orderSchema>>(LIST_ORDERS_SQL, [...filters, after?.d ?? null, after?.id ?? null, limit + 1])).rows,
+          rows: (await client.query<Order>(LIST_ORDERS_SQL, [...filters, after?.d ?? null, after?.id ?? null, limit + 1])).rows,
           matching: (await client.query<{ orders: number; revenue: number }>(MATCHING_TOTALS_SQL, filters)).rows[0],
         })),
       );
       if (!result.ok) return result.error;
 
       const { rows, matching } = result.value;
-      const orders = rows.slice(0, limit);
-      const last = orders.at(-1);
-      const nextCursor = rows.length > limit && last ? encodeCursor({ d: last.order_date, id: last.order_id }) : null;
-
-      const lines = orders.map((o) => `- #${o.order_id} ${o.order_date} ${o.customer} (${o.city}): ${o.items} = ${o.total}`);
-      const text =
-        `${matching.orders} order(s) match, revenue ${matching.revenue}. Showing ${orders.length}` +
-        `${cursor ? " (a later page)" : ""}:\n${lines.join("\n") || "(no orders)"}` +
-        (nextCursor ? `\nMore orders: call again with cursor "${nextCursor}".` : "\nThis is the last page.");
-      return { content: [{ type: "text", text }], structuredContent: { orders, nextCursor, matching } };
+      return listOrdersResult(rows, limit, matching, cursor !== undefined);
     },
   );
 

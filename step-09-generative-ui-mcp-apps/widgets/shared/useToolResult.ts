@@ -11,15 +11,30 @@ export type ToolResultState<T> =
   | { status: "ready"; data: T }
   | { status: "error"; message: string };
 
+/** A tool result as the host delivers it (the parts a widget reads). */
+type ToolResult = { isError?: boolean; content?: { type: string; text?: string }[]; structuredContent?: unknown };
+
+/** The tool's own error text, or a plain fallback. */
+export function errorText(result: ToolResult): string {
+  return result.content?.find((item) => item.type === "text")?.text ?? "The tool returned an error.";
+}
+
 /**
  * Connects to the host and keeps the latest result of the tool this widget is
- * linked to. The widget reads structuredContent (the tool's outputSchema, so
- * it has a fixed shape); the text content is for the model and for hosts
- * without MCP Apps. The data is the signed-in company's only, because the
- * server resolved the company from the token before running the tool.
+ * linked to, and the arguments the model called it with. The widget reads
+ * structuredContent (the tool's outputSchema, so it has a fixed shape); the
+ * text content is for the model and for hosts without MCP Apps. The data is
+ * the signed-in company's only, because the server resolved the company from
+ * the token before running the tool.
  */
-export function useToolResult<T>(name: string): { app: App | null; state: ToolResultState<T>; connectionError: Error | null } {
+export function useToolResult<T>(name: string): {
+  app: App | null;
+  state: ToolResultState<T>;
+  input: Record<string, unknown>;
+  connectionError: Error | null;
+} {
   const [state, setState] = useState<ToolResultState<T>>({ status: "waiting" });
+  const [input, setInput] = useState<Record<string, unknown>>({});
 
   const { app, error } = useApp({
     appInfo: { name, version: "0.1.0" },
@@ -28,15 +43,11 @@ export function useToolResult<T>(name: string): { app: App | null; state: ToolRe
     autoResize: true,
     // Handlers are set before connect(), so the first result is never missed.
     onAppCreated: (created) => {
+      created.ontoolinput = (params) => setInput(params.arguments ?? {});
       created.ontoolresult = (result) => {
-        if (result.isError) {
-          const text = result.content?.find((item) => item.type === "text");
-          setState({ status: "error", message: text && "text" in text ? text.text : "The tool returned an error." });
-        } else if (result.structuredContent) {
-          setState({ status: "ready", data: result.structuredContent as T });
-        } else {
-          setState({ status: "error", message: "The tool returned no data for this widget." });
-        }
+        if (result.isError) setState({ status: "error", message: errorText(result) });
+        else if (result.structuredContent) setState({ status: "ready", data: result.structuredContent as T });
+        else setState({ status: "error", message: "The tool returned no data for this widget." });
       };
       created.ontoolcancelled = () => setState({ status: "error", message: "The request was cancelled." });
     },
@@ -45,5 +56,5 @@ export function useToolResult<T>(name: string): { app: App | null; state: ToolRe
   // The host's colours, fonts and light or dark theme, kept in step when they change.
   useHostStyles(app, app?.getHostContext());
 
-  return { app, state, connectionError: error };
+  return { app, state, input, connectionError: error };
 }

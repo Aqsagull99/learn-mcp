@@ -30,3 +30,9 @@ body {
   border-radius: var(--border-radius-md, 6px);
   padding: 8px 12px;
 }
+
+/* useHostStyles sets data-theme from the host. If the host sends no danger
+   colour, the light fallback is too dark to read on a dark card. */
+[data-theme="dark"] .error {
+  color: var(--color-text-danger, #fda29b);
+}

@@ -13,6 +13,6 @@
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["**/*.ts", "**/*.tsx"],
+  "include": ["**/*.ts", "**/*.tsx", "../src/order-shapes.ts"],
   "exclude": ["vite.config.ts"]
 }

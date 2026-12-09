@@ -5,6 +5,8 @@
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { beforeAll, describe, expect, it } from "vitest";
 import { WIDGET_HTML } from "../dist/widgets/index";
+import { listOrdersResult, RESULT_BUDGET } from "../src/order-tools";
+import type { Order } from "../src/order-shapes";
 import { widgetUri } from "../src/widgets";
 import { companyOf, connect, mcp, signUp } from "./oauth";
 
@@ -55,5 +57,54 @@ describe("widgets as ui:// resources", () => {
     // The same HTML for every company: nothing about the caller is in it.
     expect(html).not.toContain(orgId);
     expect(html).toBe(WIDGET_HTML[name]);
+  });
+});
+
+describe("list_orders shows the OrdersTable widget", () => {
+  it("names the orders-table resource in the tool's _meta, the standard way and the legacy way", async () => {
+    const { tools } = await rpc("tools/list", {});
+    const tool = tools.find((t: { name: string }) => t.name === "list_orders");
+    expect(tool._meta.ui.resourceUri).toBe(widgetUri("orders-table"));
+    // registerAppTool also fills the older key, for hosts that still read it.
+    expect(tool._meta["ui/resourceUri"]).toBe(widgetUri("orders-table"));
+    // Everything else about the tool is unchanged.
+    expect(tool.annotations.readOnlyHint).toBe(true);
+    expect(tool.outputSchema.properties).toHaveProperty("orders");
+    expect(tool.description).toContain("orders table");
+  });
+
+  it("only list_orders shows a widget so far", async () => {
+    const { tools } = await rpc("tools/list", {});
+    const withWidget = tools.filter((t: { _meta?: { ui?: unknown } }) => t._meta?.ui).map((t: { name: string }) => t.name);
+    expect(withWidget).toEqual(["list_orders"]);
+  });
+});
+
+describe("list_orders keeps its result under the hosts' size cap", () => {
+  const order = (id: number, items: string): Order => ({ order_id: id, order_date: "2026-03-01", customer: "Khyber Wholesale", city: "Peshawar", items, total: 10 });
+  const matching = { orders: 1000, revenue: 10_000 };
+
+  it("a normal page is returned whole", () => {
+    const rows = Array.from({ length: 51 }, (_, i) => order(1000 - i, "Green Tea x2, Crisps x10"));
+    const result = listOrdersResult(rows, 50, matching, false);
+    expect(result.structuredContent.orders).toHaveLength(50);
+    expect(result.structuredContent.nextCursor).not.toBeNull();
+  });
+
+  it("a page too big for the cap gets shorter, and its cursor continues right after the last order kept", () => {
+    // 20 products with 100-character names per order: 50 of these are far over the cap.
+    const items = Array.from({ length: 20 }, (_, i) => `${"P".repeat(95)}${String(i).padStart(2, "0")} x9`).join(", ");
+    const rows = Array.from({ length: 51 }, (_, i) => order(1000 - i, items));
+    const result = listOrdersResult(rows, 50, matching, false);
+
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(RESULT_BUDGET);
+    const kept = result.structuredContent.orders;
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(50);
+    // Orders are kept whole, never cut.
+    expect(kept.every((o) => o.items === items)).toBe(true);
+    const cursor = JSON.parse(atob(result.structuredContent.nextCursor!.replaceAll("-", "+").replaceAll("_", "/")));
+    expect(cursor).toEqual({ d: "2026-03-01", id: kept.at(-1)!.order_id });
+    expect(result.content[0].text).toContain(`Showing ${kept.length}`);
   });
 });

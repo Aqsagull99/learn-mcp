@@ -8,7 +8,7 @@ export const widgetUri = (name: WidgetName) => `ui://stockroom/${name}.html`;
 
 /** What each widget is, for the host's resource list. */
 const DESCRIPTIONS: Record<WidgetName, string> = {
-  "orders-table": "A table of the company's orders, shown with list_orders results.",
+  "orders-table": "An interactive table of the company's orders with a Load more button, shown with list_orders results.",
 };
 
 /**
