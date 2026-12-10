@@ -2,7 +2,7 @@
 
 # Step 04 notes: Sign-in with Better Auth and D1
 
-**Defence video:** ✍️ TODO: add the link (unlisted YouTube, Loom or Google Drive, viewable without signing in)
+**Defence video:** https://drive.google.com/file/d/1UHALrZq8iQIuN1YoXmIvxBHF8IInDb0e/view
 
 The step 3 notes server, now behind OAuth sign-in. Every user belongs to a company (a tenant) with a role, and sees only their own notes. A first sign-in creates a personal company, with the user as its admin.
 

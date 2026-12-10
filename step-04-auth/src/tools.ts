@@ -213,3 +213,5 @@ export function registerTools(server: McpServer, identity: Identity, onNotesChan
     },
   );
 }
+
+
