@@ -124,6 +124,7 @@ describe("constraints", () => {
       "0009_settings_no_truncate.sql",
       "0010_policy_passages.sql",
       "0011_search_indexes.sql",
+      "0012_company_playbook.sql",
     ]);
   });
 });

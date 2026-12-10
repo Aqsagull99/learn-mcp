@@ -29,6 +29,7 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   list_my_companies: {},
   get_company_settings: {},
   update_company_settings: { currency: "PKR", fiscal_year_start_month: 7, sales_threshold: 1000 },
+  update_company_playbook: { monthly_sales_target: 100000, product_terms: "Payment within 30 days.", signoff_steps: ["Sales lead checks the figures."] },
   invite_member: { email: "someone@example.com" },
   remove_member: { email: "someone@example.com" },
   search_sales_policy: { question: "What is the discount limit?" },

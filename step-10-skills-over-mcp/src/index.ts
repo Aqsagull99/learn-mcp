@@ -11,6 +11,7 @@ import { registerOrderTools } from "./order-tools";
 import { acceptInvitationPage, consentPage, selectCompanyPage, signInPage } from "./pages";
 import { registerPolicyTools } from "./policy-tools";
 import { registerSalesTools } from "./sales-tools";
+import { registerSkills } from "./skills";
 import { resolveTenant, type TenantContext, TenantError } from "./tenant";
 import { registerWidgets } from "./widgets";
 
@@ -43,6 +44,8 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   });
   // MCP Apps widgets (step 9): React UI served as ui:// resources. They hold no data.
   registerWidgets(server);
+  // Skills over MCP (step 10): playbooks that teach the model to use these tools for a whole job.
+  registerSkills(server, ctx);
   return server;
 }
 

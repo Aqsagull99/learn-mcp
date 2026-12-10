@@ -58,6 +58,11 @@ async function seedMarked(orgId: string) {
     await client.query(`insert into staging.flat_sales values ($1, 1, 1, '2026-03-03', $2, $3, $4, $5, $6, '2', '100.00')`, [
       orgId, `${m} customer`, `${m.toLowerCase()}@leak.example`, `${m} city`, `${m} product`, `${m} category`,
     ]);
+    // A playbook (step 10), which the server renders into the victim's own company-playbook skill.
+    await client.query(
+      `insert into company_playbook (org_id, monthly_sales_target, product_terms, signoff_steps, updated_by) values ($1, 4242, $2, $3, 'test')`,
+      [orgId, `${m} terms`, [`${m} step`]],
+    );
   });
 }
 
@@ -120,8 +125,8 @@ beforeAll(async () => {
 describe("data matrix: the database", () => {
   it("finds the company tables to test", () => {
     // 5 business tables, the 5 tables of the spreadsheet's normalization (step 5),
-    // company_settings (step 7), and policy_documents and policy_passages (step 8).
-    expect(tables).toHaveLength(13);
+    // company_settings (step 7), policy_documents and policy_passages (step 8), and company_playbook (step 10).
+    expect(tables).toHaveLength(14);
   });
 
   it("has row-level security enabled and forced on every company table, checking reads and writes", async () => {
@@ -271,6 +276,8 @@ const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
   list_my_companies: [{}],
   get_company_settings: [{}],
   update_company_settings: [{ currency: "PKR", fiscal_year_start_month: 7, sales_threshold: 5000 }],
+  // Writes the actor's own playbook: the victim's must not appear in the reply.
+  update_company_playbook: [{ monthly_sales_target: 1000, product_terms: "Actor terms.", signoff_steps: ["Actor step."] }],
   invite_member: [{ email: "matrix-invitee@example.com" }],
   // The email is filled in by beforeAll: the victim's admin.
   remove_member: [{ email: "" }],
@@ -310,6 +317,18 @@ describe("data matrix: the tools", () => {
     // test file runs at once, so this one test gets more than the 30-second default.
   }, 60_000);
 
+  it("never shows one company another company's playbook, through skills/list, skills/get or resources/read", async () => {
+    const uri = "skill://company-playbook/SKILL.md";
+    for (const [method, params] of [
+      ["skills/list", {}],
+      ["skills/get", { uri }],
+      ["resources/read", { uri }],
+    ] as const) {
+      const body = await (await mcp(actorToken, method, params, "uri" in params ? params.uri : undefined)).text();
+      expect(hasMarker(body), method).toBe(false);
+    }
+  });
+
   it("shows each company its own data, through every data tool (positive control)", async () => {
     const own = async (tool: string, args: Record<string, unknown>) => {
       const result = await callTool(victimToken, tool, args);
@@ -322,6 +341,11 @@ describe("data matrix: the tools", () => {
     expect(await own("compare_designs", { comparison: "customer_cities" })).toBe(true);
     expect(await own("search_sales_policy", { question: `${MARKER} rule` })).toBe(true);
     expect(await own("find_products", { description: `${MARKER} description` })).toBe(true);
+    // The victim's own playbook skill holds its own marker.
+    const listed = await (await mcp(victimToken, "skills/list", {})).text();
+    expect(listed).toContain("skill://company-playbook/SKILL.md");
+    const read = await (await mcp(victimToken, "resources/read", { uri: "skill://company-playbook/SKILL.md" }, "skill://company-playbook/SKILL.md")).text();
+    expect(hasMarker(read)).toBe(true);
     const schema = await callTool(victimToken, "describe_schema");
     expect(schema.structuredContent.tables.find((t: { table: string }) => t.table === "orders").rowsInMyCompany).toBe(1);
     // And the write path: the victim can record an order for its own customer.

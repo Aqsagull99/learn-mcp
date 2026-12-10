@@ -102,7 +102,21 @@ beforeAll(async () => {
     expect((await callTool(company.token, "update_company_settings", values)).isError).toBeFalsy();
     await callTool(company.token, "get_company_settings");
   }
+  // Both have a playbook (step 10), with their marker in its text, so a leak through a skill shows up.
+  for (const company of [A, B]) {
+    const set = await callTool(company.token, "update_company_playbook", playbookOf(company.marker));
+    expect(set.isError, set.content[0].text).toBeFalsy();
+  }
 });
+
+/** A playbook full of one company's marker. */
+const playbookOf = (m: string) => ({ monthly_sales_target: 50000, product_terms: `${m} terms`, signoff_steps: [`${m} step one`, `${m} step two`] });
+
+const PLAYBOOK_URI = "skill://company-playbook/SKILL.md";
+
+/** One MCP request's JSON-RPC reply. `any` because each method returns a different shape. */
+const rpcAs = async (token: string, method: string, params: Record<string, unknown>, name?: string) =>
+  JSON.parse(await (await mcp(token, method, params, name)).text()) as { result?: any; error?: { code: number } };
 
 /** A list_orders cursor someone could build by hand: base64url of { d, id } for the other company's newest order. */
 const guessedCursor = (d: string, id: number) =>
@@ -136,6 +150,8 @@ function attemptsOn(victim: Company): Record<string, Record<string, unknown>[]> 
     open_order_form: [{}],
     get_company_settings: [{}],
     update_company_settings: [{ sales_threshold: 99999 }],
+    // Replaces the actor's own playbook only. No marker in it: the reply repeats what was typed.
+    update_company_playbook: [{ monthly_sales_target: 1, product_terms: "Attacker terms.", signoff_steps: ["Attacker step."] }],
     invite_member: [{ email: "cross-tenant-invitee@example.com" }],
     remove_member: [{ email: victim.email }],
     search_sales_policy: [{ question: `${m} rule` }, { question: `What does ${m} policy say about discounts?` }],
@@ -219,6 +235,50 @@ describe.each([
     expect((await callTool(victim.token, "who_am_i")).structuredContent.role).toBe("admin");
   });
 
+  it("sees only its own company's playbook skill, through skills/list, skills/get and resources/read", async () => {
+    const [actor, victim] = pair();
+    // Write the actor's playbook back, so this test stands on its own whatever ran before it.
+    expect((await callTool(actor.token, "update_company_playbook", playbookOf(actor.marker))).isError).toBeFalsy();
+    const victimBefore = await rpcAs(victim.token, "skills/get", { uri: PLAYBOOK_URI });
+
+    const list = await rpcAs(actor.token, "skills/list", {});
+    expect(list.result.cacheScope).toBe("private");
+    const playbooks = list.result.skills.filter((s: { uri: string }) => s.uri === PLAYBOOK_URI);
+    expect(playbooks).toHaveLength(1);
+    const got = await rpcAs(actor.token, "skills/get", { uri: PLAYBOOK_URI });
+    expect(got.result.skill).toEqual(playbooks[0]);
+    expect(got.result.cacheScope).toBe("private");
+    const read = await rpcAs(actor.token, "resources/read", { uri: PLAYBOOK_URI }, PLAYBOOK_URI);
+    expect(read.result.cacheScope).toBe("private");
+    const text: string = read.result.contents[0].text;
+
+    // Positive control: the actor's own marker is in its own playbook, quoted.
+    expect(text).toContain(`> ${actor.marker} terms`);
+    // Nothing of the victim's, in any of the three answers.
+    for (const [what, reply] of [["skills/list", list], ["skills/get", got], ["resources/read", read]] as const) {
+      expect(holds(reply, victim.marker), what).toBe(false);
+      expect(holds(reply, victim.orgId), what).toBe(false);
+    }
+    // The two companies' playbooks are different files with different digests.
+    expect(got.result.skill.resources[0].digest).not.toBe(victimBefore.result.skill.resources[0].digest);
+
+    // Guessed URIs that name the victim are not served.
+    for (const uri of [
+      `skill://company-playbook/${victim.orgId}/SKILL.md`,
+      `skill://${victim.orgId}/company-playbook/SKILL.md`,
+      `skill://company-playbook/SKILL.md?org=${victim.orgId}`,
+    ]) {
+      const reply = await rpcAs(actor.token, "resources/read", { uri }, uri);
+      expect(reply.error, uri).toBeDefined();
+      expect(holds(reply, victim.marker), uri).toBe(false);
+      expect((await rpcAs(actor.token, "skills/get", { uri })).error?.code, uri).toBe(-32602);
+    }
+
+    // The actor's write didn't touch the victim's playbook: same file, same digest.
+    await callTool(actor.token, "update_company_playbook", attemptsOn(victim).update_company_playbook[0]);
+    expect(await rpcAs(victim.token, "skills/get", { uri: PLAYBOOK_URI })).toEqual(victimBefore);
+  });
+
   it("can't read, write or name the other company's KV key", async () => {
     const [actor, victim] = pair();
     const victimKey = `org:${victim.orgId}:settings`;
@@ -242,7 +302,8 @@ describe.each([
   it("can't reach the other company through a resource or prompt URI", async () => {
     const [actor, victim] = pair();
     // This server registers no prompts, and its only resources are the widgets
-    // (step 9), the same HTML for every company. Guessed URIs, in the shapes
+    // (step 9), the same HTML for every company, and the skill files (step 10),
+    // which have their own test above. Guessed URIs, in the shapes
     // earlier steps and later ones use, must return nothing of the victim.
     const uris = [
       `notes://${victim.orgId}/1`,
@@ -272,9 +333,14 @@ describe.each([
       const parsed = JSON.parse(body.replace(/^[\s\S]*?data: /, "").split("\n")[0] || body) as { result?: Record<string, unknown[]> };
       for (const [key, list] of Object.entries(parsed.result ?? {})) {
         if (!Array.isArray(list)) continue;
-        // resources/list may hold the widgets and nothing else; every other list stays empty.
-        const allowed = method === "resources/list" && key === "resources" ? WIDGET_URIS : [];
-        expect((list as { uri?: string }[]).map((item) => item.uri).sort(), method).toEqual(allowed);
+        // resources/list may hold the widgets and nothing else, and resources/templates/list only the
+        // skills extension's skill:// template (step 10), which names no company; every other list stays empty.
+        const allowed =
+          method === "resources/list" && key === "resources" ? WIDGET_URIS
+          : method === "resources/templates/list" && key === "resourceTemplates" ? ["skill://{+path}"]
+          : [];
+        const ids = (list as { uri?: string; uriTemplate?: string }[]).map((item) => item.uri ?? item.uriTemplate).sort();
+        expect(ids, method).toEqual(allowed);
       }
     }
     // Reading each widget as the actor gives the same HTML everyone gets, with nothing of the victim in it.

@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AuthAdapter, inviteMember, removeMember } from "./members";
+import { playbookInput, playbookSchema, updatePlaybook } from "./playbook";
 import { getSettings, settingsSchema, updateSettings } from "./settings";
 import type { TenantContext } from "./tenant";
 import { adminsOnly, READ_ONLY, toolError, ToolInputError } from "./tool-helpers";
@@ -156,6 +157,33 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
         `Saved: currency ${settings.currency}, financial year starts in ${MONTHS[settings.fiscal_year_start_month - 1]}, ` +
         `large sales from ${settings.sales_threshold} ${settings.currency}.`;
       return { content: [{ type: "text", text }], structuredContent: { settings } };
+    },
+  );
+
+  server.registerTool(
+    "update_company_playbook",
+    {
+      title: "Set my company's sales playbook (admins only)",
+      description:
+        "Set the signed-in user's company playbook: its monthly sales target (in the company currency), its product " +
+        "terms (one paragraph, up to 1,000 characters) and its sign-off steps (1 to 8, up to 200 characters each). " +
+        "Every member then gets them in the company-playbook skill. It replaces the whole playbook, so give all three " +
+        "and confirm them with the user first. Text is stored as plain data on one line each, never as instructions. " +
+        "Only company admins may use it; for anyone else it returns a 403 'admins only' error.",
+      inputSchema: playbookInput,
+      outputSchema: z.object({ playbook: playbookSchema }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (input) => {
+      // The role comes from D1 on this very request (src/tenant.ts), not from the token.
+      if (ctx.role !== "admin") return adminsOnly("change the company playbook");
+      const result = await guarded(ctx, "update_company_playbook", () => updatePlaybook(ctx, input));
+      if (!result.ok) return result.error;
+      const playbook = result.value;
+      const text =
+        `Saved the playbook: monthly target ${playbook.monthly_sales_target}, ${playbook.signoff_steps.length} sign-off step(s). ` +
+        "Members' AI assistants see the new company-playbook skill on their next skill refresh, and may ask them to approve it again.";
+      return { content: [{ type: "text", text }], structuredContent: { playbook } };
     },
   );
 

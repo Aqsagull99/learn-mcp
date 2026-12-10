@@ -275,7 +275,8 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
         "orders: 'show me last week's orders', 'which orders did Khyber Wholesale place', 'did anyone order cooking " +
         "oil in March'. Lists the signed-in user's company orders, newest first, a page at a " +
         "time: id, date, customer, city, products with quantities, and total. Filter by date range, customer name or " +
-        "product name (each matches part of the name, ignoring case). Every page also says how many orders match and " +
+        "product name (each matches part of the name, ignoring case). Totals are in the company's currency (see " +
+        "get_company_settings). Every page also says how many orders match and " +
         "their revenue. If nextCursor is not null and the user wants more, call again with the same filters and that " +
         "cursor. The table has its own 'Load more' button, so summarise in your reply instead of repeating every order. " +
         "Not for totals, trends, rankings or charts: use get_sales_summary. Not for entering an order: use open_order_form.",
@@ -328,7 +329,8 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
         "'which products sell best' (product), 'who are our biggest customers' (customer). Totals of the signed-in " +
         "user's company sales grouped by month, product or customer, optionally for a date range, plus the grand " +
         "total. Months come oldest first (the most recent 'limit' months if there are more); products and customers " +
-        "biggest revenue first (the top 'limit'). Point out the trend or the leaders in your reply instead of " +
+        "biggest revenue first (the top 'limit'). Amounts are in the company's currency (see get_company_settings); never " +
+        "convert them. Point out the trend or the leaders in your reply instead of " +
         "repeating every number. Not for individual orders: use list_orders. Not for entering an order: use open_order_form.",
       inputSchema: z
         .object({
