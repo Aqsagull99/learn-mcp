@@ -1,4 +1,4 @@
-**Live MCP URL:** not deployed yet (will be https://learn-mcp-step-09.aqsagull.workers.dev/mcp)
+**Live MCP URL:** https://learn-mcp-step-09.aqsagull.workers.dev/mcp
 
 # Step 09 notes: generative UI with MCP Apps
 
@@ -8,7 +8,7 @@ Nothing that the deployed Worker uses is shared with step 8, so step 8 stays liv
 
 | Resource | Name | Notes |
 | --- | --- | --- |
-| Worker | `learn-mcp-step-09` | not deployed yet; its `BETTER_AUTH_SECRET` is in the git-ignored `.secrets.step-09` (and `.dev.vars` for local) |
+| Worker | `learn-mcp-step-09` | deployed 2026-12-09; its `BETTER_AUTH_SECRET` is in the git-ignored `.secrets.step-09` (and `.dev.vars` for local) |
 | D1 (sign-in data) | `learn-mcp-step-09-auth` | created 2026-12-09; migrations `0001_auth` and `0002_tenants` applied, remote and local |
 | Workers KV | `learn-mcp-step-09-settings` | company settings cache, created 2026-12-09 |
 | Neon branch, production | `step-09` | made from `step-08` on 2026-12-09, with its own read-write compute; all tenant databases at migration 0011 |
@@ -91,6 +91,83 @@ The connector role got a new password on the `step-09` branch, so the deployed s
 
      Names are from the demo data the seed copies into a company. The last two check the other side: a fully stated order and a question none of the widgets fits should not open a widget.
 
+8. **Deployed, and the cross-client checklist (instruction 7, 2026-12-09).**
+   - **Deployed:** `npm run deploy -- --secrets-file .secrets.step-09` (builds the widgets first: order form 453 KB, orders table 451 KB, sales chart 452 KB), to https://learn-mcp-step-09.aqsagull.workers.dev, version `a682409a`. Bindings DB, SETTINGS_CACHE, HYPERDRIVE, HYPERDRIVE_ACME and AI. Remote D1 had no migrations to apply.
+   - **Checked live:** `/` and both OAuth metadata URLs answer 200, `/mcp` without a token answers 401, `npm run check:sign-up` passed 3 of 3, and step 8 is still live (200). The widgets reading through `/mcp` with a token is covered by the tests, not by a live call.
+   - **Before testing:** step 9 has its own sign-in database, so step 8's accounts don't exist here. Connect `https://learn-mcp-step-09.aqsagull.workers.dev/mcp` in Claude (Settings, Connectors, add a custom connector) and in ChatGPT (Plugins, a custom MCP server), and sign up in each, with a different email in each, as in step 8. Run part A on the empty companies first, then get each company id with `who_am_i` and copy the demo data in (`npm run db:seed-mine -- <orgId> .secrets.db-prod`). The connector added on claude.ai also appears in Claude Desktop.
+
+   **What the docs say differs between the clients** (read 2026-12-09; "not documented" means check it yourself):
+
+   | | Claude (web and Desktop) | ChatGPT |
+   | --- | --- | --- |
+   | MCP Apps | Supported, needs a remote server | Implements the open standard; keeps `window.openai` as an alias, which this server doesn't use |
+   | Host colours and fonts | Sends the style variables (`--color-background-primary` …); views must support light and dark | Not documented: the widgets fall back to the colours in `widgets/shared/theme.css` |
+   | `app.callServerTool` | No approval prompt for the view calling its own server's tools | Supported; whether it asks to approve a write tool is not documented |
+   | `app.updateModelContext` | Not documented | Documented as the standard way |
+   | Display | Inline, side panel (web and Desktop, not in every conversation), full screen | Inline, carousel, full screen, picture in picture |
+   | Widget sandbox | `<hash>.claudemcpcontent.com` | `…web-sandbox.oaiusercontent.com` |
+   | Changed widget HTML | Desktop caches widgets: fully quit and reopen | The `ui://` URI is the cache key: refresh or reconnect the connector |
+   | Neither documents | `allow-forms`, so the form doesn't use a `<form>` submit | |
+
+   **The checklist.** Do each line in Claude web, Claude Desktop and ChatGPT; mark ✅, ❌ or "differs" and write what happened under **Results**.
+
+   *A. Empty company (before seeding)*
+   - [ ] "Show me our orders." The table says "No orders match these filters", not an error and not a blank box.
+   - [ ] "How have our sales been trending month by month?" The chart says "No sales in this period".
+   - [ ] "I want to enter a new order." The form says the company has no customers yet, with no Record order button.
+
+   *B. Rendering (after seeding)*
+   - [ ] The ten prompts in entry 7 each bring the widget in the table there (or no widget, for the last two). Note any that picked another tool.
+   - [ ] The widget's height fits its content, with no big blank space under it. Only the orders table scrolls inside, by design: its rows stop at 420 px and the header row stays in view.
+   - [ ] The model's reply summarises; it doesn't repeat every order or bar.
+   - [ ] In a narrow window (Desktop made small, or a phone), the table and the form lines still fit.
+   - [ ] Scroll up to an older widget in the chat: it still shows its own result.
+
+   *C. Theming*
+   - [ ] Light theme: text, borders and buttons use the client's look, not a pasted-in white box.
+   - [ ] Dark theme (switch the client's appearance, reload the chat): the background is dark, text readable, the chart bars and the selected filter chip visible, the error box readable.
+   - [ ] Font matches the client's chat font (Claude); in ChatGPT, note whether it does (no style variables documented).
+
+   *D. Tool callbacks from the widget*
+   - [ ] Orders table: ask for all orders, press **Load more**. More rows are added under the old ones, and "Showing X of Y" grows; with a filter (a customer), the next page keeps the filter.
+   - [ ] Order form: pick a customer, two products and quantities, check the line totals and the estimated total, then press **Record order**. A receipt shows the order number and the total.
+   - [ ] Note whether the client asked to approve `create_order` before running it (expected: not in Claude; ChatGPT not documented).
+   - [ ] Right after, ask "Which order did I just record?" The model knows the number without calling a tool (`updateModelContext` arrived). Note "differs" if it has to look it up.
+   - [ ] Ask "Show me the latest orders." The new order is first, with today's date. Only one copy: the model didn't call `create_order` a second time.
+   - [ ] **Start another order** clears the form.
+
+   *E. Error states*
+   - [ ] "Show me orders from 2026-02-30 to 2026-03-31." An invalid date: the table shows the error message, or the model explains it; nothing breaks.
+   - [ ] "Show me orders from a customer called Nobody Traders." The table's empty state with the filter chip shown.
+   - [ ] "Sales by month for 2020." The chart's no-sales state.
+   - [ ] Stop the model while a widget tool is running (the stop button). The widget shows it was cancelled, not a spinner forever.
+   - [ ] Form with an error from the server: hard to cause from the chat (the form only offers your own customers and products), so it was checked in the browser test host instead (entry 6) and by `test/widgets.test.ts`. If you find a way in a client, note it.
+
+   *F. Isolation (the step's `Tenant isolation:` item)*
+   - [ ] Claude's company and ChatGPT's company each see only their own orders, chart and form lists. Ask in ChatGPT for an order you recorded in Claude: it is not found.
+
+   *G. Without widgets*
+   - [ ] In a client or mode that shows no widget (for example the MCP Inspector), each of the three tools still answers in text, and `open_order_form` lists the customers and products by name with no emails.
+
+   **Results:**
+   - **Setup (2026-12-10):** Claude company `Xl5isa4QkK1WdK5PeW777fyf2cE5FSMR` ("Aqsa Gull (personal)", admin), checked in remote D1, then `npm run db:seed-mine -- <orgId> .secrets.db-prod`: 12 customers, 15 products, 306 orders, 762 order items. The same email as before can sign up again, because each step has its own sign-in database; ChatGPT uses the second email from step 8. ChatGPT company `zzBgOWKE4AiG4aGJg1Q7APlW81ykiwWo` ("Coolzz (personal)", admin), checked in remote D1 and seeded the same way.
+   - **A, Claude web:** "Show me our orders" showed the table's "No orders match these filters" with 0 orders and "Showing 0 of 0" (`list_orders`, inline, the client labels the tool "Unverified"). The model explained the company was empty and offered the order form.
+   - **B, Claude web:** "Show me our orders from March 2026" called `list_orders` with the March dates and showed the table: the date filter chip, 26 orders, revenue 308,610.00, "Showing 20 of 26", the rows scrolling inside with the header kept, and **Load more**. The reply summarised (the count, the revenue, the three biggest orders, and Load more for the other 6) instead of repeating the rows. Saved as `claude.png`.
+   - **B, chart, both clients:** "Which products bring in the most revenue?" called `get_sales_summary` by product in Claude and in ChatGPT, and both drew the same bars (Desi Ghee 1kg first at 940,800.00, total 3,413,520.00 over 306 orders), with category and units under each name. Saved as `claude-2.png` and `chatgpt-2.png`.
+   - **D, form, ChatGPT:** "I want to enter a new order" opened the form. With a second line left empty the button stayed off and the form said "Choose a product on every line, or remove the empty line". After removing it, Record order recorded order #310 (Al-Noor General Store, Basmati Rice 5kg x4, 5,800.00) and showed the receipt. Saved as `chatgpt.png`. Checked in Neon: exactly one new order in each company (#309 in Claude's, #310 in ChatGPT's), so nothing was recorded twice. Order numbers come from one counter shared by every company, so #310 doesn't mean three orders in this company.
+   - **D, "Which order did I just record?":**
+     - **ChatGPT** answered order #310 (Al-Noor General Store, Basmati Rice 5kg x4, 5,800) with no tool call, from the context the form sent, and said no duplicate was created.
+     - **Claude** showed "Check the app on screen" (it read the form's state), then still called `list_orders` for Al-Noor to confirm, and answered order #309 (Chickpeas 1kg x1, 420.00, today). So the context arrived in both, but Claude checks with a tool.
+   - **F, isolation:** both companies have the same demo customer, Al-Noor General Store, and each recorded an order for it. Claude's list for Al-Noor shows #309 as the latest, never ChatGPT's #310, and ChatGPT's answer is #310, never #309.
+   - **C, dark theme, both clients:** the chart followed each client into dark: dark background, light text, bars and their tracks visible. Saved as `claude-dark.png` and `chatgpt-dark.png`. The same charts also show isolation once more: Claude's company now has 307 orders and 3,413,940.00 (its Chickpeas order moved Chickpeas above Biscuits), ChatGPT's has 307 orders and 3,419,320.00 (its Basmati Rice order added 5,800.00); neither includes the other's order.
+   - **Not done in the clients:** the invalid-date error (E), Load more (D), Claude Desktop and the no-widget check (G). The widgets' error, empty and cancelled states, Load more and the form's server error are covered by the browser test host (entry 6) and `test/widgets.test.ts`; the empty states were also seen in Claude (A).
+   - **Differences seen so far:**
+     - ChatGPT ran `create_order` from the form's button with no approval prompt, the same as Claude's docs say for Claude.
+     - `updateModelContext`: ChatGPT answers from it without a tool call; Claude reads the app ("Check the app on screen") but then confirms with a tool call.
+     - After the order, ChatGPT showed a **Context** chip in its message box: `updateModelContext` arrived, and ChatGPT shows it to the user. Claude has no such chip.
+     - Claude labels the widget with the server and tool name ("step 9 stockroom · get_sales_summary", marked Unverified); ChatGPT uses the tool's title ("Opened Sales chart: revenue by month, product or customer").
+     - The bars are a darker blue in Claude and a brighter blue in ChatGPT: each client sends its own info colour, so ChatGPT does send at least some style variables. In dark mode, too, Claude's bars are a softer blue and ChatGPT's a brighter one.
+
 ## Commands
 
 - `npx wrangler d1 create learn-mcp-step-09-auth` and `npx wrangler kv namespace create learn-mcp-step-09-settings`: this step's own D1 database and KV namespace.
@@ -101,3 +178,30 @@ The connector role got a new password on the `step-09` branch, so the deployed s
 - `npm test`: builds the widgets, then the full suite on a temporary Neon branch.
 - `npm run build:widgets`: builds every widget into `dist/widgets/` and prints each one's size.
 - `npm run deploy -- --secrets-file .secrets.step-09`: builds the widgets, then deploys.
+- `npm run db:seed-mine -- <orgId> .secrets.db-prod`: copies the demo sales into a signed-in company on the step-09 branch (after checking the id in remote D1 with `npx wrangler d1 execute learn-mcp-step-09-auth --remote`).
+
+## Practice questions
+
+Practice: 1 A, 2 B, 3 C, 4 D, 5 A, 6 B, 7 D, 8 C, 9 B, 10 C, 11 D, 12 A, 13 D, 14 C, 15 A
+
+Marked against the answer key in this step's README: 10 of 10 right. The README has ten questions, so answers 11 to 15 have no matching question. The practice questions aren't graded.
+
+1. **A (right).** A tool links to its widget through its metadata, which names the `ui://` resource.
+2. **B (right).** The widget runs in a sandbox that allows only what it declares; live data comes through a tool call via the host.
+3. **C (right).** Every widget needs a text answer behind it, so the tool still works in a client without widgets.
+4. **D (right).** An unwatched CI job runs Claude Code in print mode, with machine-readable output and a narrow set of allowed tools.
+5. **A (right).** Shape the payload to what the widget needs, and fetch detail on demand.
+6. **B (right).** Fixed widgets keep control with the developer; screens the model writes fresh are hard to keep safe.
+7. **D (right).** Text you didn't write is shown as text, never as HTML.
+8. **C (right).** A thread on your own computer runs only while that computer is awake with Remote Control on.
+9. **B (right).** The model chooses a widget through the tools' names and descriptions, so fix the descriptions.
+10. **C (right).** Test the widget on its own with sample data first, then in each client.
+11. to 15. No questions 11 to 15 in the README, so there is no key for them.
+
+## Reflection
+
+**What I learned:** I learned how MCP Apps connect React widgets to MCP tools through ui:// resources. I also learned how widgets communicate with the server through the host while keeping tenant isolation and compatibility with Claude and ChatGPT.
+
+**What was hard and how I got past it:** The hardest part was connecting widgets with server tools, handling sandbox restrictions, managing large tool results, and supporting light and dark themes. I solved these challenges using standard MCP Apps APIs and testing widget behaviour.
+
+**What I will learn next:** I will learn how to build reusable AI skills over MCP and make agent workflows reliable and secure.
