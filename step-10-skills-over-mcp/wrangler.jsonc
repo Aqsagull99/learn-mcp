@@ -16,6 +16,13 @@
   "observability": {
     "enabled": true
   },
+  // Run the Worker next to its data: D1 (learn-mcp-step-10-auth) is in APAC (Singapore) and Neon is in
+  // aws:ap-southeast-1. Without this, a request from Claude's servers ran in Virginia (IAD), every D1 and
+  // Neon query crossed the Pacific, and the OAuth token request passed Claude's 10-second limit.
+  "placement": {
+    "mode": "targeted",
+    "region": "aws:ap-southeast-1"
+  },
   // The Worker's public origin. .dev.vars overrides it for local development.
   "vars": {
     "BETTER_AUTH_URL": "https://learn-mcp-step-10.aqsagull.workers.dev"
