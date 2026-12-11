@@ -8,7 +8,7 @@ Nothing is shared with step 7, so step 7 stays live while it is graded.
 
 | Resource | Name | Notes |
 | --- | --- | --- |
-| Worker | `learn-mcp-step-08` | not deployed yet; its `BETTER_AUTH_SECRET` is in the git-ignored `.secrets.step-08` (and `.dev.vars` for local) |
+| Worker | `learn-mcp-step-08` | deployed 2026-12-09 to https://learn-mcp-step-08.aqsagull.workers.dev/mcp (version `1e93d84d`, still live on 2026-12-11); its `BETTER_AUTH_SECRET` is in the git-ignored `.secrets.step-08` (and `.dev.vars` for local) |
 | D1 (sign-in data) | `learn-mcp-step-08-auth` | created 2026-12-09; migrations `0001_auth` and `0002_tenants` applied, remote and local |
 | Workers KV | `learn-mcp-step-08-settings` | company settings cache, created 2026-12-09 |
 | Neon branch, production | `step-08` | made from `step-07` on 2026-12-09, with its own read-write compute |
