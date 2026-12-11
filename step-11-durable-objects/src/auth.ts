@@ -9,7 +9,7 @@ export interface AuthSettings {
   database: NonNullable<BetterAuthOptions["database"]>;
   /** The Worker's own origin, for example https://learn-mcp-step-11.<account>.workers.dev */
   baseURL: string;
-  /** Signs sessions and encrypts keys. A Wrangler secret, never in git. */
+  /** Signs sessions and encrypts keys. A Worker secret (cf deploy --secrets-file), never in git. */
   secret: string;
 }
 

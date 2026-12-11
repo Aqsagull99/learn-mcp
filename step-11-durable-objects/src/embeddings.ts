@@ -19,7 +19,7 @@ export { PRODUCT_THRESHOLDS, THRESHOLDS };
 // Workers AI takes a list of texts per call; smaller batches keep each request modest.
 const BATCH = 50;
 
-/** EMBEDDINGS isn't in the wrangler config (production never sets it), so it isn't in Env. */
+/** EMBEDDINGS isn't in cloudflare.config.ts (production never sets it), so it isn't in Env. */
 const useTestEmbedder = () => (env as unknown as { EMBEDDINGS?: string }).EMBEDDINGS === "test";
 
 /** The model this Worker embeds with right now. */

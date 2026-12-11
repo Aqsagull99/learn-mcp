@@ -6,14 +6,14 @@
   "scripts": {
     "build:widgets": "node scripts/build-widgets.mjs",
     "build:skills": "node scripts/build-skills.mjs",
-    "dev": "npm run build:widgets && npm run build:skills && wrangler dev",
-    "deploy": "npm run build:widgets && npm run build:skills && wrangler deploy",
+    "dev": "npm run build:widgets && npm run build:skills && cf dev",
+    "deploy": "npm run build:widgets && npm run build:skills && cf deploy",
     "test": "npm run build:widgets && npm run build:skills && vitest run",
-    "typecheck": "npm run build:widgets && npm run build:skills && wrangler types && tsc && tsc -p widgets",
+    "typecheck": "npm run build:widgets && npm run build:skills && cf workers types && tsc && tsc -p widgets",
     "check:sign-up": "node scripts/check-sign-up.mjs",
     "auth:generate": "node scripts/generate-migration.mjs",
-    "migrate:local": "wrangler d1 migrations apply DB --local",
-    "migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "migrate:local": "cf d1 migrations apply learn-mcp-step-11-auth --dir migrations --local",
+    "migrate:remote": "cf d1 migrations apply learn-mcp-step-11-auth --dir migrations",
     "db:migrate": "node scripts/migrate.mjs",
     "db:migrate:all": "node scripts/migrate-all.mjs",
     "db:seed-mine": "node scripts/seed-my-company.mjs",
@@ -33,18 +33,19 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.3",
     "@cloudflare/vitest-plugin": "1.11.1",
     "@types/node": "26.6.11",
     "@types/pg": "8.23.1",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "cf": "1.1.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "7.0.2",
     "vite": "8.4.2",
     "vite-plugin-singlefile": "2.3.4",
-    "vitest": "5.1.2",
-    "wrangler": "4.172.1"
+    "vitest": "5.1.2"
   }
 }

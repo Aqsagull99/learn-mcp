@@ -15,11 +15,11 @@ BETTER_AUTH_URL=http://localhost:8787
 #
 # .secrets.db-prod   the step-11 production branch, the same four lines
 #
-# .env               read by wrangler dev, written by "npm run db:connector-password"
+# .env               read by cf dev (through cloudflare.config.ts), written by "npm run db:connector-password"
 #   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://stockroom_connector:password@your-endpoint...
 #   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ACME=postgresql://stockroom_connector:password@your-endpoint.../stockroom_acme
 #
-# .secrets.workers-ai   read by "npm run embed" and "npm run eval:retrieval" on your machine (never by wrangler)
+# .secrets.workers-ai   read by "npm run embed" and "npm run eval:retrieval" on your machine (never by cf)
 #   CLOUDFLARE_ACCOUNT_ID=your-32-character-account-id
 #   WORKERS_AI_API_TOKEN=a token with Workers AI Read and Edit, on this account only
-#   (Not CLOUDFLARE_API_TOKEN: wrangler would pick that name up and use it for deploys too.)
+#   (Not CLOUDFLARE_API_TOKEN: cf and Wrangler would pick that name up and use it for deploys too.)

@@ -2,7 +2,7 @@
 // connector's connection strings back into the same git-ignored file.
 //
 // Usage:
-//   npm run db:connector-password                      dev branch (.secrets.db-dev), and .env for wrangler dev
+//   npm run db:connector-password                      dev branch (.secrets.db-dev), and .env for cf dev
 //   npm run db:connector-password -- .secrets.db-prod  production branch (then update every Hyperdrive config, see NOTES.md)
 //
 // The file holds OWNER_DATABASE_URL (the shared database) and one
@@ -72,9 +72,9 @@ for (const db of databases) {
   setLine(envFile, `CONNECTOR_DATABASE_URL${suffix}`, connectorUrl.toString());
   console.log(`[${db.name}] CONNECTOR_DATABASE_URL${suffix} updated in ${envFile}.`);
 
-  // wrangler dev reads each local Hyperdrive connection from .env, by binding name.
+  // cf dev reads each local Hyperdrive connection from .env, by binding name (cloudflare.config.ts).
   if (envFile === ".secrets.db-dev") {
     setLine(".env", `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE${suffix}`, connectorUrl.toString());
-    console.log(`[${db.name}] .env updated for wrangler dev (HYPERDRIVE${suffix}).`);
+    console.log(`[${db.name}] .env updated for cf dev (HYPERDRIVE${suffix}).`);
   }
 }

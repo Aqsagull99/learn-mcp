@@ -43,7 +43,7 @@ if (failed) {
 }
 
 // The Worker gets the HTML from a generated module of plain strings. That works
-// the same in wrangler (esbuild) and in the tests (Vite), with no loader rules.
+// the same in the Worker build and in the tests, with no loader rules.
 const entries = names.map((name) => `  ${JSON.stringify(name)}: ${JSON.stringify(readFileSync(join(OUT_DIR, `${name}.html`), "utf8"))},`);
 writeFileSync(
   join(OUT_DIR, "index.ts"),

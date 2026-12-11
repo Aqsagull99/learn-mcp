@@ -3,19 +3,20 @@ import { defineConfig } from "vitest/config";
 import { testDatabase } from "./test/neon-branch";
 
 // Runs the tests inside the real Workers runtime (workerd), using this
-// step's wrangler.jsonc, so the test hits the same code that gets deployed.
+// step's cloudflare.config.ts, so the test hits the same code that gets deployed.
 export default defineConfig({
   plugins: [
     cloudflareTest(async () => {
       // A Neon branch made for this run, with every migration applied (see
       // test/neon-branch.ts). Never your dev branch from .env.
       const database = await testDatabase();
-      // Set before the wrangler config is read, so the HYPERDRIVE binding
+      // Set before cloudflare.config.ts is read, so the HYPERDRIVE binding
       // can never fall back to the dev branch's string in .env.
       process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE = database.connectorUrl;
       process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ACME = database.dedicatedConnectorUrl;
       return {
-        wrangler: { configPath: "./wrangler.jsonc" },
+        // Reads ./cloudflare.config.ts.
+        config: true,
         // No binding reaches Cloudflare (the AI binding would): tests and CI need
         // no network to Cloudflare and no login. Embeddings come from the test embedder.
         remoteBindings: false,

@@ -1,7 +1,7 @@
 // Bundles every skill in src/skills/ (each folder with a SKILL.md) into
 // dist/skills/index.ts, which holds each skill's files as strings for the
 // Worker to serve (src/skills.ts). A Worker has no file system, and a module
-// of plain strings works the same in wrangler (esbuild) and in the tests
+// of plain strings works the same in the Worker build and in the tests
 // (Vite), with no loader rules. dist/ is git-ignored: it is always rebuilt.
 //
 // It also checks each skill the way a client will, with the SDK's skillEntry():
