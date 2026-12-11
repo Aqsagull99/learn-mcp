@@ -81,7 +81,7 @@ The connector role got a new password on both step 10 branches, so step 10 share
 
 Practice: 1 B, 2 C, 3 D, 4 B, 5 C, 6 A, 7 D, 8 B, 9 C, 10 A, 11 C, 12 A, 13 A, 14 D, 15 D
 
-Marked against the answer key in this step's README: 10 of 10 right. The README has ten questions, so answers 11 to 15 have no matching question. The practice questions aren't graded.
+Marked against the answer key in this step's README (fifteen questions since the 2026-12-11 sync): 15 of 15 right. The practice questions aren't graded.
 
 ## Reflection
 
