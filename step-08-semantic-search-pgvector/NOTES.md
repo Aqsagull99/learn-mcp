@@ -1,5 +1,7 @@
 **Live MCP URL:** https://learn-mcp-step-08.aqsagull.workers.dev/mcp
 
+**Defence video:** https://drive.google.com/file/d/1YnHT0MtWhDDoXCR73HWZ20fWkufo5aue/view
+
 # Step 08 notes: search by meaning with pgvector
 
 ## This step's own resources
