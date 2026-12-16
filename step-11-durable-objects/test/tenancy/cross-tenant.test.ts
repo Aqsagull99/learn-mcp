@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { env, exports } from "cloudflare:workers";
 import type { Client } from "pg";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as orderTools from "../../src/order-tools";
 import { COMPARISON_NAMES, COMPARISONS, QUESTION_NAMES, QUESTIONS } from "../../src/questions";
 import * as salesTools from "../../src/sales-tools";
@@ -109,6 +109,22 @@ beforeAll(async () => {
   }
 });
 
+/**
+ * Both have a draft order (step 11) in their own UserState Durable Object, marked, so a leak shows up.
+ * Set before every test: an actor's clear_draft and submit_draft empty its own draft, and in the
+ * next block that company is the victim.
+ */
+beforeEach(async () => {
+  for (const company of [A, B]) {
+    await callTool(company.token, "clear_draft");
+    const drafted = await callTool(company.token, "add_to_draft", draftOf(company.marker));
+    expect(drafted.isError, drafted.content[0].text).toBeFalsy();
+  }
+});
+
+/** A draft order full of one company's marker. */
+const draftOf = (m: string) => ({ customer: `${m} draft customer`, items: [{ product: `${m} draft product`, quantity: 3 }] });
+
 /** A playbook full of one company's marker. */
 const playbookOf = (m: string) => ({ monthly_sales_target: 50000, product_terms: `${m} terms`, signoff_steps: [`${m} step one`, `${m} step two`] });
 
@@ -158,6 +174,12 @@ function attemptsOn(victim: Company): Record<string, Record<string, unknown>[]> 
     find_products: [{ description: `${m} description`, limit: 10 }],
     // Same document id as the other company's document: it must replace only the caller's own.
     add_policy_document: [{ document_id: "discounts", text: ["# Discounts", "", `1. Attacker rule naming ${m}.`].join("\n") }],
+    // No argument can name another person's draft: each call reaches only the actor's own UserState
+    // object. The actor's draft gets products without the marker, then is viewed, cleared and submitted.
+    add_to_draft: [{ customer: "Attacker customer", items: [{ product: "Attacker product", quantity: 1 }] }],
+    view_draft: [{}],
+    clear_draft: [{}],
+    submit_draft: [{}],
   };
 }
 
@@ -233,6 +255,14 @@ describe.each([
     expect(await passagesOf(actor)).toContain(`discounts:3 Attacker rule naming ${victim.marker}.`);
     expect((await callTool(victim.token, "get_company_settings")).structuredContent.settings).toEqual(settingsBefore);
     expect((await callTool(victim.token, "who_am_i")).structuredContent.role).toBe("admin");
+    // The victim's draft order is untouched by the actor's add, clear and submit.
+    for (const tool of ["add_to_draft", "clear_draft", "submit_draft"] as const) {
+      await callTool(actor.token, tool, attemptsOn(victim)[tool][0]);
+    }
+    expect((await callTool(victim.token, "view_draft")).structuredContent).toMatchObject({
+      customer: `${victim.marker} draft customer`,
+      items: [{ product: `${victim.marker} draft product`, quantity: 3 }],
+    });
   });
 
   it("sees only its own company's playbook skill, through skills/list, skills/get and resources/read", async () => {

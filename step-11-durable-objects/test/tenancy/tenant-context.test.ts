@@ -35,6 +35,11 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   search_sales_policy: { question: "What is the discount limit?" },
   find_products: { description: "a crunchy snack" },
   add_policy_document: { document_id: "discounts", text: ["# Discounts", "", "1. Up to 5% off without approval."].join("\n") },
+  // The draft order (step 11): its UserState object is named from the token, never from an argument.
+  add_to_draft: { customer: "Shop A", items: [{ product: "Green Tea", quantity: 1 }] },
+  view_draft: {},
+  clear_draft: {},
+  submit_draft: {},
 };
 
 /** Words a tool input must never use: the company and the person come only from the token. */

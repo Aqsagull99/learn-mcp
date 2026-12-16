@@ -1,4 +1,5 @@
 import { DurableObject, exports } from "cloudflare:workers";
+import { MAX_LINES, MAX_QUANTITY } from "./order-tools";
 import { type TenantContext, tenantObjectName } from "./tenant";
 
 /**
@@ -24,6 +25,38 @@ export interface StateOwner {
 /** Thrown when a caller reaches an object that belongs to someone else. */
 export class WrongOwnerError extends Error {}
 
+/** One line of the draft: a product as the user named it, and how many. */
+export interface DraftLine {
+  product: string;
+  quantity: number;
+}
+
+/** The draft order as the tools show it. Prices are not kept: they are read when the order is submitted. */
+export interface Draft {
+  customer: string | null;
+  items: DraftLine[];
+  /** When the draft last changed (ISO time), or null when there is no draft. */
+  updatedAt: string | null;
+}
+
+/**
+ * An expected refusal (a full draft, a submit already running) comes back as
+ * a value with a message for the model, not as a thrown error: only bugs throw.
+ */
+export type DraftResult = { ok: true; draft: Draft } | { ok: false; message: string };
+
+/** What beginSubmit hands to submit_draft: the draft to record and its version. */
+export type SubmitStart = { ok: true; customer: string; items: DraftLine[]; version: number } | { ok: false; message: string };
+
+/**
+ * How long a submit holds the draft. Long enough for the order to be saved in
+ * Neon; short enough that a crash between saving and clearing doesn't lock the
+ * draft for long. (If that crash happens, the order is saved but the draft
+ * remains, so submitting it again after the hold would record it twice.
+ * During the hold, a second submit is told to check list_orders first.)
+ */
+const SUBMIT_LOCK_MS = 2 * 60 * 1000;
+
 export class UserState extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -34,6 +67,19 @@ export class UserState extends DurableObject<Env> {
         id      INTEGER PRIMARY KEY CHECK (id = 1),
         org_id  TEXT NOT NULL,
         user_id TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS draft (
+        id               INTEGER PRIMARY KEY CHECK (id = 1),
+        customer         TEXT,
+        version          INTEGER NOT NULL,
+        updated_at       INTEGER NOT NULL,
+        submitting_until INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS draft_items (
+        product_key TEXT PRIMARY KEY,
+        product     TEXT NOT NULL,
+        quantity    INTEGER NOT NULL,
+        position    INTEGER NOT NULL
       )`);
   }
 
@@ -56,9 +102,127 @@ export class UserState extends DurableObject<Env> {
     return { orgId: stored.org_id, userId: stored.user_id };
   }
 
-  /** Who this object belongs to, checked against the caller. The draft and rate-limit methods come next. */
+  /** Who this object belongs to, checked against the caller. */
   owner(caller: StateOwner): StateOwner {
     return this.checkOwner(caller);
+  }
+
+  // ---------- the draft order ----------
+  //
+  // Every draft method below is synchronous: it reads and writes SQLite with no
+  // await in between, so no other call to this object can run in the middle of
+  // it. Two add_to_draft calls at the same moment therefore apply one after the
+  // other, and neither loses the other's lines.
+
+  private draftRow() {
+    return this.ctx.storage.sql
+      .exec<{ customer: string | null; version: number; updated_at: number; submitting_until: number | null }>(
+        "SELECT customer, version, updated_at, submitting_until FROM draft WHERE id = 1",
+      )
+      .toArray()[0];
+  }
+
+  private draftLines(): DraftLine[] {
+    return this.ctx.storage.sql
+      .exec<{ product: string; quantity: number }>("SELECT product, quantity FROM draft_items ORDER BY position")
+      .toArray()
+      .map((row) => ({ product: row.product, quantity: row.quantity }));
+  }
+
+  private currentDraft(): Draft {
+    const row = this.draftRow();
+    return { customer: row?.customer ?? null, items: this.draftLines(), updatedAt: row ? new Date(row.updated_at).toISOString() : null };
+  }
+
+  private submitting(now: number): boolean {
+    const until = this.draftRow()?.submitting_until;
+    return until != null && until > now;
+  }
+
+  /** The draft, or an empty one. */
+  viewDraft(caller: StateOwner): Draft {
+    this.checkOwner(caller);
+    return this.currentDraft();
+  }
+
+  /**
+   * Sets the customer (when given) and adds the lines. A product already in
+   * the draft (same name, ignoring case) gets the new quantity added to it.
+   */
+  addToDraft(caller: StateOwner, change: { customer?: string; items: DraftLine[] }, now = Date.now()): DraftResult {
+    this.checkOwner(caller);
+    if (this.submitting(now)) return { ok: false, message: "This draft is being submitted right now. Wait for that to finish, then add to the new draft." };
+
+    const lines = new Map(this.draftLines().map((line) => [line.product.toLowerCase(), { ...line }]));
+    for (const item of change.items) {
+      const key = item.product.toLowerCase();
+      const line = lines.get(key);
+      if (line) line.quantity += item.quantity;
+      else lines.set(key, { ...item });
+    }
+    const tooMany = [...lines.values()].find((line) => line.quantity > MAX_QUANTITY);
+    if (tooMany) return { ok: false, message: `${tooMany.product} would reach ${tooMany.quantity} units; one order takes at most ${MAX_QUANTITY}. Nothing was added.` };
+    if (lines.size > MAX_LINES) return { ok: false, message: `A draft holds at most ${MAX_LINES} products. Nothing was added; submit or clear the draft first.` };
+
+    const sql = this.ctx.storage.sql;
+    const row = this.draftRow();
+    const customer = change.customer ?? row?.customer ?? null;
+    sql.exec(
+      `INSERT INTO draft (id, customer, version, updated_at, submitting_until) VALUES (1, ?, 1, ?, NULL)
+       ON CONFLICT (id) DO UPDATE SET customer = excluded.customer, version = draft.version + 1, updated_at = excluded.updated_at`,
+      customer,
+      now,
+    );
+    sql.exec("DELETE FROM draft_items");
+    [...lines.entries()].forEach(([key, line], position) =>
+      sql.exec("INSERT INTO draft_items (product_key, product, quantity, position) VALUES (?, ?, ?, ?)", key, line.product, line.quantity, position),
+    );
+    return { ok: true, draft: this.currentDraft() };
+  }
+
+  /** Deletes the draft. Says whether there was one. */
+  clearDraft(caller: StateOwner, now = Date.now()): { ok: true; cleared: boolean } | { ok: false; message: string } {
+    this.checkOwner(caller);
+    if (this.submitting(now)) return { ok: false, message: "This draft is being submitted right now, so it wasn't cleared." };
+    const cleared = this.draftRow() !== undefined || this.draftLines().length > 0;
+    this.deleteDraft();
+    return { ok: true, cleared };
+  }
+
+  private deleteDraft() {
+    this.ctx.storage.sql.exec("DELETE FROM draft_items");
+    this.ctx.storage.sql.exec("DELETE FROM draft");
+  }
+
+  /**
+   * Checks the draft can be submitted and holds it while the order is saved:
+   * until finishSubmit, a second submit and any change to the draft are refused,
+   * so one draft can't become two orders.
+   */
+  beginSubmit(caller: StateOwner, now = Date.now()): SubmitStart {
+    this.checkOwner(caller);
+    const row = this.draftRow();
+    const items = this.draftLines();
+    if (!row || items.length === 0) return { ok: false, message: "The draft is empty. Add products with add_to_draft first." };
+    if (!row.customer) return { ok: false, message: "The draft has no customer yet. Ask the user which customer, and set it with add_to_draft." };
+    if (row.submitting_until != null && row.submitting_until > now) {
+      return { ok: false, message: "This draft is already being submitted. Check list_orders in a moment before trying again." };
+    }
+    this.ctx.storage.sql.exec("UPDATE draft SET submitting_until = ? WHERE id = 1", now + SUBMIT_LOCK_MS);
+    return { ok: true, customer: row.customer, items, version: row.version };
+  }
+
+  /**
+   * Ends a submit. Only after the order is saved in Neon (saved = true) is the
+   * draft deleted, and only the version that was submitted. If saving failed,
+   * the draft stays as it was so the user can fix it and try again.
+   */
+  finishSubmit(caller: StateOwner, version: number, saved: boolean): void {
+    this.checkOwner(caller);
+    const row = this.draftRow();
+    if (!row) return;
+    if (saved && row.version === version) this.deleteDraft();
+    else this.ctx.storage.sql.exec("UPDATE draft SET submitting_until = NULL WHERE id = 1");
   }
 }
 

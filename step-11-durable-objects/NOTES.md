@@ -10,7 +10,7 @@ Nothing that the Worker uses will be shared with step 10, so step 10 stays live 
 | D1 (sign-in data) | `learn-mcp-step-11-auth` | created 2026-12-11 in APAC; migrations `0001_auth` and `0002_tenants` applied, local and remote |
 | KV (settings cache) | `learn-mcp-step-11-settings` | created 2026-12-11 |
 | Neon branch, production | `step-11` | made from `step-10` on 2026-12-11, with its own read-write compute; both tenant databases at migration 0012 |
-| Neon branch, dev | `step-11-dev` | postponed: made from `step-11` after step 10's defence video is submitted and I delete `step-10-dev` |
+| Neon branch, dev | `step-11-dev` | made from `step-11` on 2026-12-16, for local `cf dev` (`.secrets.db-dev` and `.env`, git-ignored) |
 | Hyperdrive | `learn-mcp-step-11-db` (binding `HYPERDRIVE`), `learn-mcp-step-11-db-acme` (binding `HYPERDRIVE_ACME`) | `learn-mcp-step-11-db` created 2026-12-15, caching off, `stockroom_connector` on `step-11`; `learn-mcp-step-11-db-acme` waits for a free slot (the account's limit is 10 configs) |
 
 Until `learn-mcp-step-11-db-acme` exists, `cloudflare.config.ts` still holds step 10's id for `HYPERDRIVE_ACME` (marked `TODO(step 11 resources)`). Nothing is deployed against it.
@@ -41,10 +41,30 @@ Until `learn-mcp-step-11-db-acme` exists, `cloudflare.config.ts` still holds ste
    - **Why the name comes from the verified ids, never from tool input:** the name decides which object, and so whose data, a call reaches. If a tool took a name or an id, the model (or a prompt injection) could ask for another person's or company's draft. From the token, a caller can only ever reach their own.
    - `test/tenancy/user-state.test.ts`: the same user id in two companies gets two different objects, the same person always gets the same one, and an object refuses a caller from another company or another user. 6 tests pass. A stub's call returns an RPC promise, so the test catches the expected errors at once, otherwise Vitest also reports them as unhandled.
 
+3. **The draft order tools (2026-12-16).**
+   - `src/order-tools.ts`: `create_order`'s body is now `recordOrder(ctx, { customer, items })`, plus `recordedOrderText()`, so `create_order` and `submit_draft` check and save an order in exactly the same way (one `forTenant` write transaction). The line and limit schemas (`orderLineInput`, `MAX_QUANTITY` 1000, `MAX_LINES` 20) are shared too.
+   - `src/user-state.ts`: SQLite tables `draft` (customer, version, updated time, a submit lock) and `draft_items`, and the methods `viewDraft`, `addToDraft`, `clearDraft`, `beginSubmit` and `finishSubmit`. Each one is synchronous (no `await`), so two calls at the same moment run one after the other and never lose each other's lines. Expected refusals come back as values with a message for the model; only bugs throw.
+   - `src/draft-tools.ts`, four tools:
+
+     | Tool | What it does | Annotations |
+     | --- | --- | --- |
+     | `add_to_draft` | sets or changes the customer, adds products (a product already there gets the quantity added) | not read-only, not destructive, not idempotent |
+     | `view_draft` | shows the customer and lines | read-only, idempotent |
+     | `clear_draft` | deletes the draft | destructive, idempotent |
+     | `submit_draft` | records the draft as an order | not read-only, not destructive, not idempotent (same as `create_order`) |
+
+   - **How `submit_draft` works:** `beginSubmit` checks the draft has a customer and products and holds it for up to 2 minutes, so a second submit or a change in the meantime is refused and one draft can't become two orders. The draft is checked with `create_order`'s own schema, then saved with `recordOrder`. Only after the order is saved does `finishSubmit` delete the draft (and only the version that was submitted). If saving fails (an unknown product, say), nothing is saved, the hold is released and the draft stays for the user to fix. Known gap: if the Worker stopped after the order was saved but before the draft was deleted, the draft would stay and could be submitted again once the 2-minute hold ends, recording the order twice. During the hold, a second submit is told to check `list_orders` first.
+   - Names are checked when the draft is submitted, not when lines are added, and prices are read at submit time, so the draft keeps no prices.
+   - Tests: `test/draft-order.test.ts` (8 tests: the whole flow over several calls, merged quantities, the order in Neon, the draft emptied and a second submit refused, no customer, a wrong name, the 1000-unit limit, clearing, one draft per person, and the four tools' annotations). The four tools are also in the data matrix and the cross-tenant suite; in the cross-tenant suite each company's draft holds its marker, and the other company's calls never see or change it.
+
+   - Full suite (2026-12-16): the first two runs failed, partly from network drops (Neon or Cloudflare could not be reached) and partly from two real misses in the tests: `test/tenancy/tenant-context.test.ts` lists every tool and needed the four draft tools, and in the cross-tenant suite an actor's `clear_draft` and `submit_draft` emptied its own draft, which the next block then checked as the victim's. Now both companies' drafts are set again before every cross-tenant test. The fourth run passed: 23 files, 261 tests, about 14 minutes.
+
+4. **`step-11-dev` for local work (2026-12-16).** My step 10 defence video is submitted, so I asked Claude to delete `step-10-dev` (it had no child branches; `step-10`, which the deployed step 10 Worker uses, is untouched). Claude then made `step-11-dev` from `step-11` through the Neon API and wrote its owner strings into the git-ignored `.secrets.db-dev` without printing them. `npm run db:migrate:all` found both databases at 0012, and `npm run db:connector-password` gave the connector role its own password on `step-11-dev` and wrote `.env` for `cf dev`. The project now has 9 branches (`production`, `step-05` to `step-11`, `step-11-dev`), leaving one for the tests' temporary branch.
+
 ## Plan for the rest of the copy
 
 - Free a Hyperdrive slot (delete an old, graded step's config in the Cloudflare dashboard), then create `learn-mcp-step-11-db-acme`, put its id in `cloudflare.config.ts` and delete `hyperdrive-acme.json`.
-- After step 10's defence video: delete `step-10-dev` in the Neon Console, then Claude makes `step-11-dev`, `.secrets.db-dev` and `.env` for local `cf dev`.
+- ~~After step 10's defence video: delete `step-10-dev`, then make `step-11-dev`.~~ Done 2026-12-16 (see Building step 11, item 4).
 - Then the typecheck and the tests.
 
 ## Useful commands

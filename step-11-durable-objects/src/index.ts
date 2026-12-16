@@ -6,6 +6,7 @@ import { z } from "zod";
 import { registerAccountTools } from "./account-tools";
 import { type Auth, createAuth } from "./auth";
 import { registerCompanyTools } from "./company-tools";
+import { registerDraftTools } from "./draft-tools";
 import { acceptInvitation, InvitationError } from "./members";
 import { registerOrderTools } from "./order-tools";
 import { acceptInvitationPage, consentPage, selectCompanyPage, signInPage } from "./pages";
@@ -36,6 +37,8 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   // The tenant module picks the company's database; tools never see a connection string.
   registerSalesTools(server, ctx);
   registerOrderTools(server, ctx);
+  // A draft order built over several messages, kept in the person's UserState Durable Object (step 11).
+  registerDraftTools(server, ctx);
   // Search by meaning (step 8): the company's policies and product descriptions, with pgvector.
   registerPolicyTools(server, ctx);
   // Company settings (Neon, cached in KV) and members (Better Auth's tables in D1).

@@ -283,6 +283,11 @@ const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
   remove_member: [{ email: "" }],
   // The victim's own words: the closest any question can get to its passage and product.
   search_sales_policy: [{ question: `${MARKER} rule` }, { question: "What is the discount limit?" }],
+  // The draft order lives in the actor's own UserState Durable Object, never in a shared table.
+  add_to_draft: [{ customer: "Actor customer", items: [{ product: "Actor product", quantity: 1 }] }],
+  view_draft: [{}],
+  clear_draft: [{}],
+  submit_draft: [{}],
   find_products: [{ description: `${MARKER} description`, limit: 10 }],
   // The victim's document id ("leak"): the actor may replace only its own document of that name.
   add_policy_document: [{ document_id: "leak", text: ["# Actor's own", "", "1. A rule of the actor's company."].join("\n") }],
