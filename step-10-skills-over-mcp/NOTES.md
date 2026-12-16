@@ -1,3 +1,7 @@
+**Live MCP URL:** https://learn-mcp-step-10.aqsagull.workers.dev/mcp
+
+**Defence video:** https://drive.google.com/file/d/1vlw0n6P6HiYgFfFZzwb4syvVhRH1qerF/view
+
 # Step 10 notes: Skills over MCP
 
 ## This step's own resources
