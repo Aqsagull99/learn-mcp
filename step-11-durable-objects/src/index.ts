@@ -15,6 +15,9 @@ import { registerSkills } from "./skills";
 import { resolveTenant, type TenantContext, TenantError } from "./tenant";
 import { registerWidgets } from "./widgets";
 
+// The Durable Object class must be exported from the Worker's entry module.
+export { UserState } from "./user-state";
+
 /**
  * Builds a fresh MCP server. The handler calls this once for every request,
  * so each request gets its own server and nothing leaks from one caller to
