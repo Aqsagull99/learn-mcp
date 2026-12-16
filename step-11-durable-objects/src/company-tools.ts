@@ -4,6 +4,7 @@ import { type AuthAdapter, inviteMember, removeMember } from "./members";
 import { playbookInput, playbookSchema, updatePlaybook } from "./playbook";
 import { getSettings, settingsSchema, updateSettings } from "./settings";
 import type { TenantContext } from "./tenant";
+import { writeLimit } from "./rate-limit";
 import { adminsOnly, READ_ONLY, toolError, ToolInputError } from "./tool-helpers";
 
 /** What the company tools need besides the tenant context. */
@@ -148,6 +149,9 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (change) => {
+      // The rate limit comes first, before any other check or work (src/rate-limit.ts).
+      const limited = await writeLimit(ctx);
+      if (limited) return limited;
       // The role comes from D1 on this very request (src/tenant.ts), not from the token.
       if (ctx.role !== "admin") return adminsOnly("change the company settings");
       const result = await guarded(ctx, "update_company_settings", () => updateSettings(ctx, deps.cache, change));
@@ -175,6 +179,8 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (input) => {
+      const limited = await writeLimit(ctx);
+      if (limited) return limited;
       // The role comes from D1 on this very request (src/tenant.ts), not from the token.
       if (ctx.role !== "admin") return adminsOnly("change the company playbook");
       const result = await guarded(ctx, "update_company_playbook", () => updatePlaybook(ctx, input));
@@ -212,6 +218,8 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ email, role }) => {
+      const limited = await writeLimit(ctx);
+      if (limited) return limited;
       if (ctx.role !== "admin") return adminsOnly("invite members");
       const result = await guarded(ctx, "invite_member", async () => inviteMember(ctx, await deps.adapter(), { email, role }));
       if (!result.ok) return result.error;
@@ -242,6 +250,8 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async ({ email }) => {
+      const limited = await writeLimit(ctx);
+      if (limited) return limited;
       if (ctx.role !== "admin") return adminsOnly("remove members");
       const result = await guarded(ctx, "remove_member", async () => removeMember(ctx, await deps.adapter(), email));
       if (!result.ok) return result.error;

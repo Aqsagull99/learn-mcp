@@ -57,6 +57,14 @@ export type SubmitStart = { ok: true; customer: string; items: DraftLine[]; vers
  */
 const SUBMIT_LOCK_MS = 2 * 60 * 1000;
 
+/** The rate limit's window: write calls are counted over the last minute. */
+export const WRITE_WINDOW_MS = 60 * 1000;
+/** Write calls one person may make per window, unless WRITE_CALLS_PER_MINUTE in cloudflare.config.ts says otherwise. */
+export const DEFAULT_WRITE_CALLS_PER_MINUTE = 20;
+
+/** The answer to "may this person make one more write call now?" */
+export type WriteSlot = { ok: true; limit: number; remaining: number } | { ok: false; limit: number; retryAfterSeconds: number; retryAt: string };
+
 export class UserState extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -80,6 +88,9 @@ export class UserState extends DurableObject<Env> {
         product     TEXT NOT NULL,
         quantity    INTEGER NOT NULL,
         position    INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS write_calls (
+        at INTEGER NOT NULL
       )`);
   }
 
@@ -223,6 +234,35 @@ export class UserState extends DurableObject<Env> {
     if (!row) return;
     if (saved && row.version === version) this.deleteDraft();
     else this.ctx.storage.sql.exec("UPDATE draft SET submitting_until = NULL WHERE id = 1");
+  }
+
+  // ---------- the rate limit ----------
+
+  /** The limit from the Worker's config, read here so no caller can choose its own. */
+  private writeLimit(): number {
+    const configured = Number(this.env.WRITE_CALLS_PER_MINUTE);
+    return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_WRITE_CALLS_PER_MINUTE;
+  }
+
+  /**
+   * A sliding window: the write calls of the last 60 seconds, one row each.
+   * Counts this call and says yes while fewer than the limit are in the
+   * window; otherwise says no and when the oldest one leaves it. A refused
+   * call is not counted, so retrying too early doesn't push the wait further.
+   * Synchronous, so two calls at the same moment can't both take the last slot.
+   */
+  takeWriteSlot(caller: StateOwner, now = Date.now()): WriteSlot {
+    this.checkOwner(caller);
+    const sql = this.ctx.storage.sql;
+    const limit = this.writeLimit();
+    sql.exec("DELETE FROM write_calls WHERE at <= ?", now - WRITE_WINDOW_MS);
+    const { n, oldest } = sql.exec<{ n: number; oldest: number | null }>("SELECT count(*) AS n, min(at) AS oldest FROM write_calls").one();
+    if (n >= limit) {
+      const retryAtMs = (oldest ?? now) + WRITE_WINDOW_MS;
+      return { ok: false, limit, retryAfterSeconds: Math.max(1, Math.ceil((retryAtMs - now) / 1000)), retryAt: new Date(retryAtMs).toISOString() };
+    }
+    sql.exec("INSERT INTO write_calls (at) VALUES (?)", now);
+    return { ok: true, limit, remaining: limit - n - 1 };
   }
 }
 

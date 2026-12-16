@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createdOrderSchema } from "./order-shapes";
 import { CREATES, createOrderInput, MAX_LINES, nameText, orderLineInput, recordedOrderText, recordOrder } from "./order-tools";
+import { writeLimit } from "./rate-limit";
 import type { TenantContext } from "./tenant";
 import { READ_ONLY, safely, toolError } from "./tool-helpers";
 import { type Draft, ownerOf, userStateFor } from "./user-state";
@@ -74,6 +75,8 @@ export function registerDraftTools(server: McpServer, ctx: TenantContext): void 
       annotations: ADDS,
     },
     async ({ customer, items }) => {
+      const limited = await writeLimit(ctx);
+      if (limited) return limited;
       const result = await state().addToDraft(owner, { customer, items });
       if (!result.ok) return toolError(result.message);
       return { content: [{ type: "text", text: draftText(result.draft, "Added.") }], structuredContent: result.draft };
@@ -111,6 +114,8 @@ export function registerDraftTools(server: McpServer, ctx: TenantContext): void 
       annotations: DELETES,
     },
     async () => {
+      const limited = await writeLimit(ctx);
+      if (limited) return limited;
       const result = await state().clearDraft(owner);
       if (!result.ok) return toolError(result.message);
       const text = result.cleared ? "The draft order was deleted." : "There was no draft order to delete.";
@@ -133,6 +138,8 @@ export function registerDraftTools(server: McpServer, ctx: TenantContext): void 
       annotations: CREATES,
     },
     async () => {
+      const limited = await writeLimit(ctx);
+      if (limited) return limited;
       const stub = state();
       // Holds the draft, so a second submit or a change in the meantime is refused.
       const start = await stub.beginSubmit(owner);

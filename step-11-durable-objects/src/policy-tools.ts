@@ -3,6 +3,7 @@ import { z } from "zod";
 import { DOCUMENT_ID, fuseProducts, LIMITS, splitDocument, toVectorLiteral } from "../scripts/retrieval-lib.mjs";
 import { embed, productThreshold, threshold } from "./embeddings";
 import { forTenant, type TenantContext } from "./tenant";
+import { writeLimit } from "./rate-limit";
 import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
 
 // Search by meaning (book lessons 19.13 to 19.15). Every query is fixed SQL
@@ -279,6 +280,8 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async ({ document_id, text }) => {
+      const limited = await writeLimit(ctx);
+      if (limited) return limited;
       // The role was read from the database on this request (src/tenant.ts): checked before any work or cost.
       if (ctx.role !== "admin") return adminsOnly("add or replace policy documents");
 

@@ -30,6 +30,9 @@ export default defineConfig({
             BETTER_AUTH_SECRET: "vitest-only-not-a-real-secret-000000",
             // The deterministic test embedder (scripts/retrieval-lib.mjs), never bge-m3.
             EMBEDDINGS: "test",
+            // Raised from the real 20: one test user makes dozens of writes in a few
+            // seconds. test/rate-limit.test.ts fills the window to this value instead.
+            WRITE_CALLS_PER_MINUTE: "60",
             TEST_MIGRATIONS: await readD1Migrations("./migrations"),
             // The owner role, for fixtures that add customers and products and
             // for checks of the roles themselves. Tools never see it.

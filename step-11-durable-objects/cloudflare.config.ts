@@ -55,6 +55,8 @@ export default defineConfig({
       // Workers AI, for embeddings (@cf/baai/bge-m3, src/embeddings.ts). Tests
       // use the test embedder instead (EMBEDDINGS=test) and never call it.
       AI: bindings.ai(),
+      // Write-tool calls each person may make per minute, counted in their UserState (step 11).
+      WRITE_CALLS_PER_MINUTE: bindings.text("20"),
 
       // A cache of each company's settings, under org:<orgId>:settings (tenantKey).
       // Neon is the source of truth; an update clears the company's key.

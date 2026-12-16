@@ -5,6 +5,7 @@ import { z } from "zod";
 import { type CreateOrderArgs, type CreatedOrder, createdOrderSchema, listOrdersOutput, type Order, type OrderFormData, orderFormOutput, salesSummaryOutput } from "./order-shapes";
 import { IN_RANGE, QUESTIONS } from "./questions";
 import { forTenant, type TenantContext } from "./tenant";
+import { writeLimit } from "./rate-limit";
 import { dateRangeError, isoDate, READ_ONLY, type Row, safely, ToolInputError, toolError } from "./tool-helpers";
 import { widgetUri } from "./widgets";
 
@@ -513,6 +514,8 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
       annotations: CREATES,
     },
     async ({ customer, items }) => {
+      const limited = await writeLimit(ctx);
+      if (limited) return limited;
       const result = await safely(() => recordOrder(ctx, { customer, items }));
       if (!result.ok) return result.error;
       return { content: [{ type: "text", text: recordedOrderText(result.value) }], structuredContent: result.value };
