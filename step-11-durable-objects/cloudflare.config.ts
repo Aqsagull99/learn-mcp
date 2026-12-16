@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, exports } from "cf/config";
 // Imported as a module (not a path string) so the generated types know what the
 // Worker exports, which the tests use through exports.default from cloudflare:workers.
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
@@ -14,6 +14,13 @@ export default defineConfig({
     // compatibility on by default, so there is no nodejs_compat flag.
     compatibilityDate: "2026-12-11",
     observability: { enabled: true },
+    // UserState (src/user-state.ts): one Durable Object per signed-in person, with
+    // SQLite storage. Declaring the export creates the namespace on deploy. The
+    // Worker reaches its own class through `exports.UserState` from
+    // cloudflare:workers, so it needs no separate binding in env.
+    exports: {
+      UserState: exports.durableObject({ storage: "sqlite" }),
+    },
     // Run the Worker next to its data: D1 is in APAC (Singapore) and Neon is in
     // aws:ap-southeast-1. Without this, a request from Claude's servers ran in
     // Virginia, every D1 and Neon query crossed the Pacific, and the OAuth
@@ -31,9 +38,9 @@ export default defineConfig({
       // which company the transaction set, so it could hand one company
       // another's rows. Locally, the dev branch's string comes from .env
       // (git-ignored); tests replace both strings with a temporary test branch.
-      // TODO(step 11 resources): replace with learn-mcp-step-11-db's id.
+      // This step's own config, learn-mcp-step-11-db (step-11 branch, caching off).
       HYPERDRIVE: bindings.hyperdrive({
-        id: "dfc2563b36194a72a0d700f0e48a972c",
+        id: "9bfb988c82e2447989087786f2c3f2e5",
         dev: { connectionString: process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE },
       }),
       // A dedicated database for one enterprise company (stockroom_acme on this
@@ -51,14 +58,13 @@ export default defineConfig({
 
       // A cache of each company's settings, under org:<orgId>:settings (tenantKey).
       // Neon is the source of truth; an update clears the company's key.
-      // TODO(step 11 resources): replace with learn-mcp-step-11-settings's id.
-      SETTINGS_CACHE: bindings.kv({ id: "db8b92670a00471aa3a0a880cd383048" }),
+      // This step's own namespace, learn-mcp-step-11-settings.
+      SETTINGS_CACHE: bindings.kv({ id: "939242e46f2147638d5378653431b026" }),
 
       // Auth data only: users, sessions, companies and roles. In code this is env.DB.
       // Its migrations are in ./migrations, applied with
-      // "cf d1 migrations apply <database-id> --dir migrations" (add --local for local).
-      // TODO(step 11 resources): replace with learn-mcp-step-11-auth's id.
-      DB: bindings.d1({ name: "learn-mcp-step-11-auth", id: "e8b6be49-0aea-4278-8882-ee06b890cddb" }),
+      // npm run migrate:local, then npm run migrate:remote.
+      DB: bindings.d1({ name: "learn-mcp-step-11-auth", id: "2fbbedc6-1d07-4f76-ab7e-dfdf2d455f8d" }),
     },
   },
 });

@@ -1,6 +1,6 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
-import { testDatabase } from "./test/neon-branch";
+import { testDatabase } from "./test/neon-branch.ts";
 
 // Runs the tests inside the real Workers runtime (workerd), using this
 // step's cloudflare.config.ts, so the test hits the same code that gets deployed.
