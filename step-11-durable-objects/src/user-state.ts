@@ -57,6 +57,9 @@ export type SubmitStart = { ok: true; customer: string; items: DraftLine[]; vers
  */
 const SUBMIT_LOCK_MS = 2 * 60 * 1000;
 
+/** A draft nobody has changed for this long is deleted by the object's alarm. */
+export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+
 /** The rate limit's window: write calls are counted over the last minute. */
 export const WRITE_WINDOW_MS = 60 * 1000;
 /** Write calls one person may make per window, unless WRITE_CALLS_PER_MINUTE in cloudflare.config.ts says otherwise. */
@@ -160,7 +163,7 @@ export class UserState extends DurableObject<Env> {
    * Sets the customer (when given) and adds the lines. A product already in
    * the draft (same name, ignoring case) gets the new quantity added to it.
    */
-  addToDraft(caller: StateOwner, change: { customer?: string; items: DraftLine[] }, now = Date.now()): DraftResult {
+  async addToDraft(caller: StateOwner, change: { customer?: string; items: DraftLine[] }, now = Date.now()): Promise<DraftResult> {
     this.checkOwner(caller);
     if (this.submitting(now)) return { ok: false, message: "This draft is being submitted right now. Wait for that to finish, then add to the new draft." };
 
@@ -188,6 +191,10 @@ export class UserState extends DurableObject<Env> {
     [...lines.entries()].forEach(([key, line], position) =>
       sql.exec("INSERT INTO draft_items (product_key, product, quantity, position) VALUES (?, ?, ?, ?)", key, line.product, line.quantity, position),
     );
+    // Every change moves the clean-up 24 hours on. An object has one alarm, and
+    // setting it again replaces it. Viewing the draft doesn't count as a change.
+    // (The SQL above has run already, so this await can't split it.)
+    await this.ctx.storage.setAlarm(now + DRAFT_TTL_MS);
     return { ok: true, draft: this.currentDraft() };
   }
 
@@ -234,6 +241,38 @@ export class UserState extends DurableObject<Env> {
     if (!row) return;
     if (saved && row.version === version) this.deleteDraft();
     else this.ctx.storage.sql.exec("UPDATE draft SET submitting_until = NULL WHERE id = 1");
+  }
+
+  // ---------- clean-up ----------
+
+  /**
+   * Runs when the alarm set by addToDraft comes due, even if no request has
+   * reached this object for a day: Cloudflare wakes it, runs this, and lets it
+   * sleep again. It runs at least once and is retried if it throws, so it is
+   * written to be safe to run twice: it looks at the draft as it is now.
+   */
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    const sql = this.ctx.storage.sql;
+    // Old rate-limit rows are useless once they leave the window.
+    sql.exec("DELETE FROM write_calls WHERE at <= ?", now - WRITE_WINDOW_MS);
+
+    const row = this.draftRow();
+    if (!row) return; // Cleared or submitted since the alarm was set.
+    if (row.submitting_until != null && row.submitting_until > now) {
+      // Being submitted right now: look again when that hold ends.
+      await this.ctx.storage.setAlarm(row.submitting_until);
+      return;
+    }
+    const expiresAt = row.updated_at + DRAFT_TTL_MS;
+    if (expiresAt <= now) {
+      this.deleteDraft();
+      const owner = this.ctx.storage.sql.exec<{ org_id: string }>("SELECT org_id FROM owner WHERE id = 1").toArray()[0];
+      console.log(JSON.stringify({ event: "draft_expired", orgId: owner?.org_id }));
+    } else {
+      // Changed since this alarm was set: wait for the new 24 hours.
+      await this.ctx.storage.setAlarm(expiresAt);
+    }
   }
 
   // ---------- the rate limit ----------
