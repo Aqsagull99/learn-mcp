@@ -1,19 +1,22 @@
 # Step 11 notes: Durable Objects
 
+**Live MCP server:** https://learn-mcp-step-11.aqsa-gull-dev-ai99-210.workers.dev/mcp
+
 ## This step's own resources
 
 Nothing that the Worker uses will be shared with step 10, so step 10 stays live while it is graded.
 
 | Resource | Name | Status |
 | --- | --- | --- |
-| Worker | `learn-mcp-step-11` | not deployed yet |
-| D1 (sign-in data) | `learn-mcp-step-11-auth` | created 2026-12-11 in APAC; migrations `0001_auth` and `0002_tenants` applied, local and remote |
-| KV (settings cache) | `learn-mcp-step-11-settings` | created 2026-12-11 |
+| Cloudflare account | the second, bootcamp-only account (step 11 on) | made 2026-12-16 because the first account's 10 Hyperdrive configs are all used by steps 6 to 10, which stay live until graded. The `cf` profile `bootcamp-2` is bound to this folder only; steps 6 to 10 stay on the first account |
+| Worker | `learn-mcp-step-11` at `https://learn-mcp-step-11.aqsa-gull-dev-ai99-210.workers.dev` | deployed 2026-12-16 to the second account, with the `UserState` Durable Object (SQLite) |
+| D1 (sign-in data) | `learn-mcp-step-11-auth` | created in the second account 2026-12-16 in APAC; migrations `0001_auth` and `0002_tenants` applied remotely |
+| KV (settings cache) | `learn-mcp-step-11-settings` | created in the second account 2026-12-16 |
 | Neon branch, production | `step-11` | made from `step-10` on 2026-12-11, with its own read-write compute; both tenant databases at migration 0012 |
 | Neon branch, dev | `step-11-dev` | made from `step-11` on 2026-12-16, for local `cf dev` (`.secrets.db-dev` and `.env`, git-ignored) |
-| Hyperdrive | `learn-mcp-step-11-db` (binding `HYPERDRIVE`), `learn-mcp-step-11-db-acme` (binding `HYPERDRIVE_ACME`) | `learn-mcp-step-11-db` created 2026-12-15, caching off, `stockroom_connector` on `step-11`; `learn-mcp-step-11-db-acme` waits for a free slot (the account's limit is 10 configs) |
+| Hyperdrive | `learn-mcp-step-11-db` (binding `HYPERDRIVE`), `learn-mcp-step-11-db-acme` (binding `HYPERDRIVE_ACME`) | both created in the second account 2026-12-16, caching off, `stockroom_connector` on `step-11` (`neondb` and `stockroom_acme`) |
 
-Until `learn-mcp-step-11-db-acme` exists, `cloudflare.config.ts` still holds step 10's id for `HYPERDRIVE_ACME` (marked `TODO(step 11 resources)`). Nothing is deployed against it.
+**Left behind in the first account, not used by anything:** D1 `learn-mcp-step-11-auth`, KV `learn-mcp-step-11-settings` and Hyperdrive `learn-mcp-step-11-db`, made there on 2026-12-11 and 2026-12-15. I can delete them in that account's dashboard, which frees one Hyperdrive slot there.
 
 ## Build log
 
@@ -74,6 +77,18 @@ Until `learn-mcp-step-11-db-acme` exists, `cloudflare.config.ts` still holds ste
    - **In `UserState`:** every `addToDraft` sets the alarm for 24 hours after that change (`DRAFT_TTL_MS`), so each change moves it on; viewing the draft does not. `alarm()` deletes rate-limit rows older than a minute, then looks at the draft as it is now: no draft, nothing to do; being submitted, look again when the submit's hold ends; unchanged for 24 hours, delete it (and log `draft_expired` with the company); changed since, set the alarm for the new 24 hours. Alarms run at least once and are retried if they throw, so `alarm()` is safe to run twice. Clearing or submitting a draft leaves the alarm in place; it wakes once, finds nothing and stops.
    - **Tests:** `test/draft-alarm.test.ts`, 5 tests, with `runDurableObjectAlarm` and `runInDurableObject` from `cloudflare:test` to run the alarm now and to make a draft look older inside the object's storage: the alarm is set 24 hours on and moved by the next change but not by viewing; a 25-hour-old draft is deleted and no alarm is left; a 23-hour-old draft is kept and the alarm moves to its last hour; a draft being submitted is left alone; and an alarm after a clear does nothing, twice.
    - Full suite: the 11 files without a database call passed; 14 files failed because Neon couldn't be reached ("proxy request failed"). That run also left its temporary test branch behind, so the next run hit the 10-branch limit; Claude deleted the leftover `test-run-...` branch. The 14 files then passed: 137 tests.
+
+7. **A second Cloudflare account (2026-12-16).** `learn-mcp-step-11-db-acme` couldn't be made: the first account's 10 Hyperdrive configs (the Free plan's limit; Workers Paid allows 100) are all used by steps 6 to 10, which must stay live until they're graded, and each later step needs two more. I made a second, bootcamp-only Cloudflare account. Claude created a `cf` auth profile, `bootcamp-2` (`cf auth create bootcamp-2`, which I approved in the browser), and bound it to this folder only (`cf auth activate bootcamp-2 .`), so `cf` here uses the new account and the step 10 folder still uses the first. In the new account Claude made the D1 database (and applied the auth migrations), the KV namespace and, with my OK, both Hyperdrive configs from git-ignored request files, without printing the passwords, then deleted the files. `cloudflare.config.ts` and `package.json` now hold the new ids, and `BETTER_AUTH_URL` the new workers.dev address. The Neon side didn't change. The new account has room for steps 11 to 15 (two configs a step).
+
+8. **Deployed (2026-12-16).** The first `npm run deploy` stopped: a new Worker's secrets can't be set before it exists, so `cf workers secrets update` had failed with "This Worker does not exist on your account", and `cf deploy` refuses to deploy without `BETTER_AUTH_SECRET`. Claude generated a new random secret into a temporary file outside the repo, deployed with `npm run deploy -- --secrets-file <file>`, and deleted the file; the value was never shown. The deploy created the `UserState` Durable Object class and listed every binding with the new account's ids and `WRITE_CALLS_PER_MINUTE` = 20. Checks: `/` answers "learn-mcp-step-11 is running", `/mcp` without a token answers 401, and the protected-resource metadata names the new address. The sign-in database is new and empty, so I sign up again before connecting Claude and ChatGPT.
+
+9. **Two companies seeded on the new server (2026-12-16).** First test: in Claude the draft tools worked (add, add, set customer, view), but `submit_draft` was refused because my new company was empty ("no customer called Shop A"): the new sign-in database gave me new companies. In ChatGPT the draft was saved and waited for my confirmation. Claude found both companies in the new D1 (company A in Claude: `vO1qQ9l0xnM06oyURpxpA3eDzw8Vwozw`, "Aqsa Gull (personal)", admin; company B in ChatGPT: `XShnchuQvdZRPcKncFv7q3u9zjnMIJgQ`, "Coolzz (personal)", admin; both shared tier) and ran `npm run db:seed-mine -- <orgId> .secrets.db-prod` (306 orders, 762 order items, 756 flat rows each) and `npm run embed -- <orgId> shared .secrets.db-prod` (3 policy documents each). "Shop A", "Green Tea" and "Crisps" are only the test fixture's names; the demo data uses names such as "Al-Noor General Store", "Black Tea 950g" and "Salted Crisps 150g".
+
+10. **Tested in Claude (2026-12-16).** In one message I asked Claude to clear my draft, start an order with 10 Black Tea 950g, add 5 Salted Crisps 150g, set the customer to Al-Noor General Store, show the draft and submit it. It used the draft tools in that order, and `submit_draft` recorded order #311 for Al-Noor General Store: Black Tea 950g x10 at 1,750 (17,500) and Salted Crisps 150g x5 at 150 (750), total 18,250, dated 16 Dec 2026. The draft was emptied after the order was saved. Screenshot: `claude.png`.
+
+11. **Tested in ChatGPT (2026-12-16).** Same six messages in ChatGPT, signed in as company B ("Coolzz (personal)"). ChatGPT cleared the old draft, built the new one (Al-Noor General Store, Black Tea 950g x10, Salted Crisps 150g x5), showed it with "Prices will be applied at submission" and asked me to confirm before submitting. After I confirmed, `submit_draft` recorded order #312, dated 16 December 2026, grand total Rs. 18,250, and the draft was cleared. Screenshot: `chatgpt.png`.
+
+12. **The rate limit in both clients (2026-12-16).** I asked each client to call `add_to_draft` 21 separate times, adding 1 Sugar 1kg each time. In Claude the first 20 calls succeeded and the 21st returned, word for word: "Rate limit reached: each person can make at most 20 changes a minute, and this one was not made. Try again in 20 seconds (after 2026-12-16T15:20:34.143Z). Nothing was lost: call the same tool again then. Reading tools (lists, summaries, view_draft) still work in the meantime." Claude did not retry, so the draft held Sugar 1kg x20 (`claude-rate-limit.png`). In ChatGPT the 21st call was also refused by the limit; ChatGPT waited and called again once the window had moved, so the draft reached Sugar 1kg x21 (`chatgpt-rate-limit.png`). That is the error working as meant: it told the model when to try again, and nothing was lost.
 
 ## Plan for the rest of the copy
 

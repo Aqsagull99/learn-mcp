@@ -28,7 +28,7 @@ export default defineConfig({
     placement: { mode: "targeted", region: "aws:ap-southeast-1" },
     env: {
       // The Worker's public origin. .dev.vars overrides it for local development.
-      BETTER_AUTH_URL: bindings.text("https://learn-mcp-step-11.aqsagull.workers.dev"),
+      BETTER_AUTH_URL: bindings.text("https://learn-mcp-step-11.aqsa-gull-dev-ai99-210.workers.dev"),
       // Uploaded with "cf deploy --secrets-file", and read from .dev.vars locally.
       // There is no DATABASE_URL: the Worker reaches Neon only through Hyperdrive.
       BETTER_AUTH_SECRET: bindings.secret(),
@@ -40,15 +40,14 @@ export default defineConfig({
       // (git-ignored); tests replace both strings with a temporary test branch.
       // This step's own config, learn-mcp-step-11-db (step-11 branch, caching off).
       HYPERDRIVE: bindings.hyperdrive({
-        id: "9bfb988c82e2447989087786f2c3f2e5",
+        id: "98eef72753ce4f6aa170c4656db3b9d5",
         dev: { connectionString: process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE },
       }),
       // A dedicated database for one enterprise company (stockroom_acme on this
       // step's branch, caching OFF). The D1 tenants table names this binding for
       // that company; the tenant router in src/tenant.ts is the only code that reads it.
-      // TODO(step 11 resources): replace with learn-mcp-step-11-db-acme's id.
       HYPERDRIVE_ACME: bindings.hyperdrive({
-        id: "94c4cc574ac544abaf672a8d6e6ea3d2",
+        id: "e1295bb709024f18b4515c0fe6a10aac",
         dev: { connectionString: process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ACME },
       }),
 
@@ -61,12 +60,12 @@ export default defineConfig({
       // A cache of each company's settings, under org:<orgId>:settings (tenantKey).
       // Neon is the source of truth; an update clears the company's key.
       // This step's own namespace, learn-mcp-step-11-settings.
-      SETTINGS_CACHE: bindings.kv({ id: "939242e46f2147638d5378653431b026" }),
+      SETTINGS_CACHE: bindings.kv({ id: "4fc1dea51ac04c0bbacd3840a7fce94d" }),
 
       // Auth data only: users, sessions, companies and roles. In code this is env.DB.
       // Its migrations are in ./migrations, applied with
       // npm run migrate:local, then npm run migrate:remote.
-      DB: bindings.d1({ name: "learn-mcp-step-11-auth", id: "2fbbedc6-1d07-4f76-ab7e-dfdf2d455f8d" }),
+      DB: bindings.d1({ name: "learn-mcp-step-11-auth", id: "2d947f5a-cc98-47ca-8aec-04e26b249947" }),
     },
   },
 });
