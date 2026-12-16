@@ -105,3 +105,15 @@ Nothing that the Worker uses will be shared with step 10, so step 10 stays live 
 - `npm run db:migrate:all -- .secrets.db-prod` and `npm run db:connector-password -- .secrets.db-prod`: migrate both databases on `step-11` and give the connector role a new password there.
 - `npx cf hyperdrive create --body (Get-Content hyperdrive.json -Raw)` (PowerShell, run by me): creates a Hyperdrive config from the request file, caching off.
 - `npx cf deploy --dry-run`: builds the Worker and lists its bindings without uploading anything.
+
+## Practice questions
+
+Practice: 1 A, 2 D, 3 B, 4 C, 5 B, 6 D, 7 A, 8 B, 9 C, 10 C, 11 D, 12 B, 13 A, 14 C, 15 D
+
+Marked against the answer key in this step's README: 15 of 15 right. The practice questions aren't graded.
+
+## Reflection
+
+- **What I learned:** I learned how Durable Objects maintain consistent per-user state, manage draft orders, enforce write rate limits, and use alarms to clean up inactive drafts.
+- **What was hard and how I got past it:** Setting up separate Cloudflare resources and implementing the Durable Object workflow was challenging. I solved these issues by creating dedicated resources, following the implementation plan, and testing the complete workflow in Claude and ChatGPT.
+- **What I will learn next on my own:** I will learn how to make order submission fully idempotent so that a retry cannot create duplicate orders if the Worker fails after saving an order but before clearing the draft.
