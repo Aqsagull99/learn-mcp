@@ -133,3 +133,13 @@ Neon's Free plan allows 10 branches per project, and each test run makes one `te
 - `npx cf queues list`, then `npx cf queues metrics get <queue-id>`: how many messages wait in a queue (backlog) and how old the oldest is.
 - `npx cf deploy --dry-run`: builds the Worker and lists its bindings without uploading anything.
 - `npm run db:migrate:all -- .secrets.db-prod`: bring every tenant database on `step-12` to the latest migration.
+
+## Practice questions
+
+Practice: 1 B, 2 D, 3 A, 4 C, 5 D, 6 B, 7 A, 8 C, 9 D, 10 A, 11 B, 12 A, 13 B, 14 D, 15 C
+
+## Reflection
+
+What I learned: I learned how Cloudflare Queues process large imports in the background using producers, consumers, batches, retries and dead-letter queues. I also learned why idempotency is necessary to prevent duplicate orders and why tenant identity and user permissions must be checked before database writes.
+What was hard and how I got past it: Understanding how queue retries, duplicate deliveries and failed rows work together was challenging. I worked through the flow step by step, reviewed the implementation and tested the import and status flow in the MCP clients.
+What I will learn next: I will learn Cloudflare Workflows and understand when a multi-step durable workflow is better than a Queue. I will also study how to make long-running jobs reliable, observable and secure.
