@@ -102,3 +102,9 @@ Tested on 7 December 2026 against the live server, with one Stockroom account (a
 - **What I learned:** I learned that a 304 response means the CIMD document has not changed, so the cached copy can be used, while redirects must be refused for security.
 - **What was hard, and how I got past it:** I sometimes forget theory, but practical work helps me remember; next time, I will make short notes and test each concept myself.
 - **What I will learn next on my own:** In Step 05, I want to learn how to design relational database tables and connect them using SQL relationships.
+
+## Practice questions
+
+Practice: 1 B, 2 C, 3 D, 4 A, 5 B, 6 C, 7 A, 8 D, 9 C, 10 A, 11 B, 12 D, 13 C, 14 B, 15 A
+
+This is the answer key from the Step 04 README (checked against it, all fifteen match). The practice questions are not graded.
