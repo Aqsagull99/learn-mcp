@@ -270,6 +270,12 @@ After the prompts, `pg_stat_activity` on the production branch (read as the owne
 | `.secrets.step-06` | the production `BETTER_AUTH_SECRET`, for the first deploy |
 | `.secrets.neon-test` | the Neon API key for test branches |
 
+## Practice questions
+
+Practice: 1 B, 2 C, 3 A, 4 D, 5 B, 6 A, 7 D, 8 C, 9 C, 10 B, 11 A, 12 D, 13 D, 14 B, 15 C
+
+This is the answer key from the Step 06 README (checked against it, all fifteen match). The practice questions are not graded.
+
 ## Reflection
 
 - **What I learned:** I learned how Hyperdrive manages database connections, how to use Neon branches for different environments, and how Row-Level Security protects each company's data. I also learned to build paginated order tools and create orders safely inside transactions.
