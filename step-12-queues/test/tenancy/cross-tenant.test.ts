@@ -58,8 +58,21 @@ async function seedMarked(asOwner: Owner, orgId: string, m: string) {
     await client.query(`insert into staging.flat_sales values ($1, 1, 1, '2026-03-03', $2, $3, $4, $5, $6, '2', '100.00')`, [
       orgId, `${m} customer`, `${m.toLowerCase()}@leak.example`, `${m} city`, `${m} product`, `${m} category`,
     ]);
+    // An import (step 12) with the marker in its reason and in its failed row.
+    const importId = crypto.randomUUID();
+    importIds.set(orgId, importId);
+    await client.query(
+      `insert into imports (org_id, import_id, created_by, total_rows, total_orders, status, refused_reason) values ($1, $2, 'test', 1, 1, 'refused', $3)`,
+      [orgId, importId, `${m} reason`],
+    );
+    await client.query(`insert into import_rows (org_id, import_id, row_no, order_ref, outcome, reason) values ($1, $2, 2, $3, 'failed', $4)`, [
+      orgId, importId, `${m} ref`, `row 2: ${m} failure`,
+    ]);
   });
 }
+
+/** Each company's seeded import id, by company. */
+const importIds = new Map<string, string>();
 
 interface Company {
   name: "A" | "B";
@@ -183,6 +196,8 @@ function attemptsOn(victim: Company): Record<string, Record<string, unknown>[]> 
     // Bulk import (step 12) naming the other company's customer and product: the import is the
     // actor's own, its reply names neither, and the consumer finds them in the actor's company only.
     bulk_import_orders: [{ csv: `order_ref,order_date,customer,product,quantity,unit_price\nX-1,2026-03-03,${m} customer,${m} product,1,` }],
+    // The other company's import, by its id: "no import", the same as for an id that doesn't exist.
+    get_import_status: [{}, { import_id: importIds.get(victim.orgId) }],
   };
 }
 
@@ -211,7 +226,8 @@ describe.each([
       }
     }
     expect(leaks).toEqual([]);
-  });
+    // Every tool, one after another, over Neon: about 30 seconds with step 12's tools, so it gets 60.
+  }, 60_000);
 
   it("changed nothing of the other company's: orders, settings, cache, members or policies", async () => {
     const [actor, victim] = pair();

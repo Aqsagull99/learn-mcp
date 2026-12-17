@@ -64,7 +64,7 @@ async function seedMarked(orgId: string) {
       [orgId, `${m} terms`, [`${m} step`]],
     );
     // An import (step 12) whose ledger row made the victim's order.
-    const importId = crypto.randomUUID();
+    const importId = VICTIM_IMPORT_ID;
     await client.query(
       `insert into imports (org_id, import_id, created_by, total_rows, total_orders, status, refused_reason) values ($1, $2, 'test', 1, 1, 'refused', $3)`,
       [orgId, importId, `${m} reason`],
@@ -268,6 +268,9 @@ describe("data matrix: the database", () => {
 });
 
 // Every tool, and the arguments that make it read as widely as it can.
+/** The victim company's import (step 12), so get_import_status can be aimed at it by id. */
+const VICTIM_IMPORT_ID = crypto.randomUUID();
+
 const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
   who_am_i: [{}],
   list_company_members: [{}],
@@ -303,6 +306,8 @@ const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
   add_policy_document: [{ document_id: "leak", text: ["# Actor's own", "", "1. A rule of the actor's company."].join("\n") }],
   // The victim's customer and product names: the import is the actor's own, and its reply names neither.
   bulk_import_orders: [{ csv: `order_ref,order_date,customer,product,quantity,unit_price\nM-1,2026-03-03,${MARKER} customer,${MARKER} product,1,` }],
+  // The actor's own latest import, then the victim's import by its id: "no import", like any unknown id.
+  get_import_status: [{}, { import_id: VICTIM_IMPORT_ID }],
 };
 
 describe("data matrix: the tools", () => {

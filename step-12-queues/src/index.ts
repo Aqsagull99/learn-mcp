@@ -8,7 +8,7 @@ import { type Auth, createAuth } from "./auth";
 import { registerCompanyTools } from "./company-tools";
 import { registerDraftTools } from "./draft-tools";
 import { consumeQueue } from "./import-consumer";
-import { registerImportTools } from "./import-tools";
+import { registerImportStatusTool, registerImportTools } from "./import-tools";
 import { acceptInvitation, InvitationError } from "./members";
 import { registerOrderTools } from "./order-tools";
 import { acceptInvitationPage, consentPage, selectCompanyPage, signInPage } from "./pages";
@@ -43,6 +43,7 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   registerDraftTools(server, ctx);
   // Bulk order imports (step 12): the tool queues the orders; the queue consumer writes them in the background.
   registerImportTools(server, ctx);
+  registerImportStatusTool(server, ctx);
   // Search by meaning (step 8): the company's policies and product descriptions, with pgvector.
   registerPolicyTools(server, ctx);
   // Company settings (Neon, cached in KV) and members (Better Auth's tables in D1).

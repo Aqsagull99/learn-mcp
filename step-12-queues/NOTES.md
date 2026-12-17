@@ -91,6 +91,22 @@ Neon's Free plan allows 10 branches per project, and each test run makes one `te
    - **Full suite:** 298 of 299 tests passed in 27 files. The one failure was `test/isolation.test.ts`, which lists every migration by name and didn't have `0013_order_imports.sql` yet. Added it, and the file passes (10 of 10). With the consumer in place, the "Expected default export ... `queue()`" messages are gone from the test log.
    - **Found while testing:** the tests' owner role has BYPASSRLS on Neon, so a count "as the owner for one company" counted every company's rows. The test helpers now also filter by `org_id`. The Worker isn't affected: it uses the connector role, which has no BYPASSRLS.
 
+6. **Added `get_import_status` (2026-12-17).** In `src/import-tools.ts`, registered in `src/index.ts`.
+   - **Input:** `import_id` (a UUID, optional). Without it, the tool shows the caller's latest import.
+   - **Only the caller's own imports:** the query filters on `created_by` = the signed-in user, and row-level security keeps out other companies. An import started by another admin of the same company, or by another company, gets the same "No import ... among the imports you started" answer as an id that doesn't exist, so a reply tells nobody whether an id is real.
+   - **What it returns:**
+     - `state`: `running`, `finished` (every row imported or failed) or `refused` (stopped, with `refused_reason`)
+     - `finished`: true for finished or refused
+     - rows total, imported, failed and still pending, and how many orders were made
+     - the failed rows, each with its row number and reason
+   - **Kept small:** up to 20 failed rows are listed one by one. Above 20, it lists the first 10 and adds `failure_summary`: the 10 most common reasons, each with how many rows and the first row. The "row N: " part of each reason is cut off so equal reasons group together. The text reply then names each reason once.
+   - **Annotations:** read-only, idempotent, not destructive, no outside world. Any signed-in member may call it. Only admins can start imports, so a member finds none.
+   - **Tests:**
+     - `test/import-status.test.ts` (10): finished, running, refused, many failures summarized, latest when no id, another admin's import reads like an unknown id, a bad id refused by the schema, read-only annotations, a member with no imports.
+     - Added to the data matrix, the cross-tenant suite and the tenant-context suite. In the data matrix and the cross-tenant suite, the actor asks for the other company's seeded import by its id.
+   - **Slow test:** the cross-tenant "every tool" test calls every tool in turn over Neon. It took 27.6 seconds before this step and went over the 30-second limit with the two new calls, so it now has its own limit of 60 seconds.
+   - **Full suite:** the first run lost its internet connection part-way: Neon couldn't be reached ("cannot connect", `ENOTFOUND console.neon.tech`), and 24 tests in 10 files failed. The other 18 files passed. I ran those 10 files again on a working connection, and all 103 of their tests passed. So all 28 files pass.
+
 ## Useful commands
 
 - `npm run db:migrate:all -- .secrets.db-prod`: apply new Neon migrations (here 0013) to every tenant database on `step-12`.
