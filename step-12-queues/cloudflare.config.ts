@@ -2,6 +2,7 @@ import { bindings, defineConfig, exports, triggers } from "cf/config";
 // Imported as a module (not a path string) so the generated types know what the
 // Worker exports, which the tests use through exports.default from cloudflare:workers.
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
+import type { ImportMessage } from "./src/import-shapes.ts";
 
 // Step 12's Worker. Every resource id below belongs to this step only, so the
 // Worker deploys beside steps 4 to 11 and never touches their data.
@@ -65,8 +66,8 @@ export default defineConfig({
     ],
     env: {
       // The producer side: bulk_import_orders sends batches with
-      // env.ORDER_IMPORTS.sendBatch(...). Its message type is added with the tool.
-      ORDER_IMPORTS: bindings.queue({ name: "learn-mcp-step-12-order-imports" }),
+      // env.ORDER_IMPORTS.sendBatch(...), typed with the message schema in src/import-shapes.ts.
+      ORDER_IMPORTS: bindings.queue<ImportMessage>({ name: "learn-mcp-step-12-order-imports" }),
 
       // The Worker's public origin. .dev.vars overrides it for local development.
       BETTER_AUTH_URL: bindings.text("https://learn-mcp-step-12.aqsa-gull-dev-ai99-210.workers.dev"),

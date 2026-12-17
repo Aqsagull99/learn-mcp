@@ -69,6 +69,7 @@ const WRITE_CALLS: Record<string, Record<string, unknown>> = {
   add_to_draft: { customer: "Shop A", items: [{ product: "Green Tea", quantity: 1 }] },
   clear_draft: {},
   submit_draft: {},
+  bulk_import_orders: { csv: "order_ref,order_date,customer,product,quantity,unit_price\nA-1,2026-01-05,Shop A,Green Tea,1," },
 };
 
 describe("the write limit through MCP", () => {

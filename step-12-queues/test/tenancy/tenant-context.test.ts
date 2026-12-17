@@ -40,6 +40,8 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   view_draft: {},
   clear_draft: {},
   submit_draft: {},
+  // Bulk import (step 12): the company comes from the token, never from the CSV or an argument.
+  bulk_import_orders: { csv: "order_ref,order_date,customer,product,quantity,unit_price\nA-1,2026-01-05,Shop A,Green Tea,1," },
 };
 
 /** Words a tool input must never use: the company and the person come only from the token. */

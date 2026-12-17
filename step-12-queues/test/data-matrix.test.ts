@@ -63,6 +63,15 @@ async function seedMarked(orgId: string) {
       `insert into company_playbook (org_id, monthly_sales_target, product_terms, signoff_steps, updated_by) values ($1, 4242, $2, $3, 'test')`,
       [orgId, `${m} terms`, [`${m} step`]],
     );
+    // An import (step 12) whose ledger row made the victim's order.
+    const importId = crypto.randomUUID();
+    await client.query(
+      `insert into imports (org_id, import_id, created_by, total_rows, total_orders, status, refused_reason) values ($1, $2, 'test', 1, 1, 'refused', $3)`,
+      [orgId, importId, `${m} reason`],
+    );
+    await client.query(`insert into import_rows (org_id, import_id, row_no, order_ref, outcome, order_id) values ($1, $2, 2, $3, 'imported', 1)`, [
+      orgId, importId, `${m} ref`,
+    ]);
   });
 }
 
@@ -125,8 +134,9 @@ beforeAll(async () => {
 describe("data matrix: the database", () => {
   it("finds the company tables to test", () => {
     // 5 business tables, the 5 tables of the spreadsheet's normalization (step 5),
-    // company_settings (step 7), policy_documents and policy_passages (step 8), and company_playbook (step 10).
-    expect(tables).toHaveLength(14);
+    // company_settings (step 7), policy_documents and policy_passages (step 8), company_playbook (step 10),
+    // and imports and import_rows (step 12).
+    expect(tables).toHaveLength(16);
   });
 
   it("has row-level security enabled and forced on every company table, checking reads and writes", async () => {
@@ -291,6 +301,8 @@ const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
   find_products: [{ description: `${MARKER} description`, limit: 10 }],
   // The victim's document id ("leak"): the actor may replace only its own document of that name.
   add_policy_document: [{ document_id: "leak", text: ["# Actor's own", "", "1. A rule of the actor's company."].join("\n") }],
+  // The victim's customer and product names: the import is the actor's own, and its reply names neither.
+  bulk_import_orders: [{ csv: `order_ref,order_date,customer,product,quantity,unit_price\nM-1,2026-03-03,${MARKER} customer,${MARKER} product,1,` }],
 };
 
 describe("data matrix: the tools", () => {

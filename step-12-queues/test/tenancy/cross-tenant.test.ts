@@ -180,6 +180,9 @@ function attemptsOn(victim: Company): Record<string, Record<string, unknown>[]> 
     view_draft: [{}],
     clear_draft: [{}],
     submit_draft: [{}],
+    // Bulk import (step 12) naming the other company's customer and product: the import is the
+    // actor's own, its reply names neither, and the consumer finds them in the actor's company only.
+    bulk_import_orders: [{ csv: `order_ref,order_date,customer,product,quantity,unit_price\nX-1,2026-03-03,${m} customer,${m} product,1,` }],
   };
 }
 
