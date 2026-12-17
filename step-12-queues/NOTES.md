@@ -15,7 +15,7 @@ Nothing that the Worker uses is shared with step 11, so step 11 stays live while
 | Neon branch, production | `step-12` | made from `step-11` on 2026-12-17 with its own read-write compute; both tenant databases at migration 0012; new `stockroom_connector` password (in `.secrets.db-prod`, git-ignored) |
 | Neon branch, dev | none | not made: see "Neon branch limit" below. Local `cf dev` uses `step-12` through `.env` (git-ignored) |
 | Hyperdrive | `learn-mcp-step-12-db` (binding `HYPERDRIVE`), `learn-mcp-step-12-db-acme` (binding `HYPERDRIVE_ACME`) | created 2026-12-17 by Claude with my OK (ids `8ee38341…` and `e999c9b3…`, in `cloudflare.config.ts`), caching off, `stockroom_connector` on `step-12` (`neondb` and `stockroom_acme`). The request files held the password and are deleted. The second account now holds 4 of its 10 Hyperdrive configs |
-| Queues | `learn-mcp-step-12-order-imports`, `learn-mcp-step-12-order-imports-dlq` | made in instruction 2 |
+| Queues | `learn-mcp-step-12-order-imports` (id `49e628c9…`), `learn-mcp-step-12-order-imports-dlq` (id `f849a7ff…`) | created 2026-12-17 by Claude with my OK; the Free plan keeps unconsumed messages for 24 hours (86,400 s) |
 
 ### Neon branch limit
 
@@ -31,7 +31,28 @@ Neon's Free plan allows 10 branches per project, and each test run makes one `te
    - `npm run typecheck` passes, and `npx cf deploy --dry-run` (uploads nothing) builds the Worker and lists all seven bindings with step 12's own ids.
    - Tests: the first full run had 254 of 255 passing in 24 of 25 files. One `add_policy_document` test failed and one file's runner timed out ("Timeout starting cloudflare-pool runner"). That test file passed 17 of 17 on its own, and a second full run passed **273 of 273 tests in all 25 files**, so the failure was a timing problem, not the copy.
 
+2. **Planned the bulk import (2026-12-17, plan mode).** Read the Cloudflare Queues docs. In short: a producer (our tool) sends messages; the queue's one consumer (the same Worker's `queue()` handler) gets them in batches (by `max_batch_size` or `max_batch_timeout`, whichever comes first); delivery is at least once, so a message can arrive twice; a handler that throws makes the whole batch retry, while `ack()` and `retry()` per message settle each one on its own; after `max_retries` (3 by default) a message goes to the dead-letter queue, which needs its own consumer or its messages are deleted after 4 days.
+   My decisions:
+   - One CSV row is one order line (`order_ref,order_date,customer,product,quantity,unit_price`); rows with the same `order_ref` make one order, and a queue message never splits an order.
+   - The order date and price come from the CSV (an empty price takes today's list price), so old orders keep their real history.
+   - Only admins may start an import, and the consumer re-checks in D1 before every batch that the user is still an admin of that company; if not, the import is refused and later batches write nothing.
+   The plan: an `imports` table and an `import_rows` ledger in Neon (key: company, import id, row number; the ledger row and the order commit in one transaction, so a repeated message is skipped), a message with the tenant envelope, the import id and whole orders (about 50 rows), bad data recorded as failed rows with a reason (not retried), database errors retried and then sent to the dead-letter queue, whose consumer marks the rows failed so every import finishes, and `get_import_status` for the signed-in user's own imports only.
+
+3. **Created and bound the queues (2026-12-17).** Claude created `learn-mcp-step-12-order-imports` and its dead-letter queue `learn-mcp-step-12-order-imports-dlq` on the second account. The step number in the names keeps later steps, which copy this config, from consuming this step's messages. In `cloudflare.config.ts`:
+   - **Producer:** `ORDER_IMPORTS: bindings.queue({ name: "learn-mcp-step-12-order-imports" })`, so a tool can call `env.ORDER_IMPORTS.sendBatch(...)`.
+   - **Consumer of the main queue** (`triggers.queue`), with these settings:
+     - `maxBatchSize: 5`: up to 5 messages per batch. Each message holds about 50 rows, so a run handles about 250 rows, well inside the consumer's limits (15 minutes, 30 s CPU), and a crashed run repeats little.
+     - `maxBatchTimeout: 5`: wait at most 5 seconds for a batch to fill, so a small import starts almost at once.
+     - `maxConcurrency: 2`: at most two batches at once, so a big import doesn't open too many Neon connections on the free compute. This setting wasn't in the plan; Claude added it for the database's sake.
+     - `maxRetries: 3`, `retryDelay: 10`: a failed message is tried 3 more times, 10 seconds apart (the code can ask for a longer wait).
+     - `deadLetterQueue: "learn-mcp-step-12-order-imports-dlq"`: after that, the message moves to the dead-letter queue instead of being deleted.
+   - **Consumer of the dead-letter queue:** `maxBatchSize: 10`, `maxBatchTimeout: 5`, `maxRetries: 5`, `retryDelay: 30`. It only marks rows failed, so small batches are enough. Without a consumer its messages would expire (24 hours on the Free plan) and the import would never finish.
+   - The `queue()` handler itself comes in instruction 5. Until then, don't deploy: the queues would have a consumer that can't handle messages.
+   - Checked: `npm run typecheck` passes, and `npx cf deploy --dry-run` lists `env.ORDER_IMPORTS` as a Queue binding and puts both consumers in the built config.
+
 ## Useful commands
+
+- `npx cf queues create --queue-name <name>`: create a queue (run by Claude with my OK).
 
 - `npx cf auth activate bootcamp-2 .` and `npx cf auth whoami`: bind this folder to the second account and check which account `cf` uses.
 - `npx cf d1 create --name learn-mcp-step-12-auth --primary-location-hint apac` and `npx cf kv namespaces create --title learn-mcp-step-12-settings`: this step's own D1 database and KV namespace.

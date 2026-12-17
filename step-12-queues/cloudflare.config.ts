@@ -1,4 +1,4 @@
-import { bindings, defineConfig, exports } from "cf/config";
+import { bindings, defineConfig, exports, triggers } from "cf/config";
 // Imported as a module (not a path string) so the generated types know what the
 // Worker exports, which the tests use through exports.default from cloudflare:workers.
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
@@ -26,7 +26,48 @@ export default defineConfig({
     // Virginia, every D1 and Neon query crossed the Pacific, and the OAuth
     // token request passed Claude's 10-second limit (found in step 10).
     placement: { mode: "targeted", region: "aws:ap-southeast-1" },
+    // Background order imports (step 12). This Worker consumes both queues in
+    // its queue() handler and tells them apart by batch.queue. The step number
+    // in the names keeps later steps, which copy this config, from consuming
+    // this step's messages (a queue has only one consumer).
+    triggers: [
+      triggers.queue({
+        name: "learn-mcp-step-12-order-imports",
+        // Up to 5 messages per batch. Each message holds whole orders, about 50
+        // CSV rows, so one run handles at most about 250 rows: far below the
+        // consumer's 15-minute and 30-second CPU limits, and small enough that
+        // a retry of the whole batch (if the handler crashed) repeats little.
+        maxBatchSize: 5,
+        // Don't wait longer than 5 seconds for a batch to fill, so a small
+        // import starts almost at once.
+        maxBatchTimeout: 5,
+        // At most 2 batches at the same time, so a big import never opens more
+        // Neon connections than the free compute handles comfortably.
+        maxConcurrency: 2,
+        // A message that fails (database unreachable, for example) is tried 3
+        // more times, 10 seconds apart unless the code asks for a longer wait...
+        maxRetries: 3,
+        retryDelay: 10,
+        // ...then moved here instead of being deleted, so its rows can still be
+        // marked failed and the import can finish.
+        deadLetterQueue: "learn-mcp-step-12-order-imports-dlq",
+      }),
+      // The dead-letter queue's own consumer: without one, its messages would
+      // just expire (after 24 hours on the Free plan) and the import would
+      // never finish. It only marks rows failed, so a small batch is enough.
+      triggers.queue({
+        name: "learn-mcp-step-12-order-imports-dlq",
+        maxBatchSize: 10,
+        maxBatchTimeout: 5,
+        maxRetries: 5,
+        retryDelay: 30,
+      }),
+    ],
     env: {
+      // The producer side: bulk_import_orders sends batches with
+      // env.ORDER_IMPORTS.sendBatch(...). Its message type is added with the tool.
+      ORDER_IMPORTS: bindings.queue({ name: "learn-mcp-step-12-order-imports" }),
+
       // The Worker's public origin. .dev.vars overrides it for local development.
       BETTER_AUTH_URL: bindings.text("https://learn-mcp-step-12.aqsa-gull-dev-ai99-210.workers.dev"),
       // Uploaded with "cf deploy --secrets-file", and read from .dev.vars locally.
