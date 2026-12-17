@@ -184,7 +184,7 @@ The connector role got a new password on the `step-09` branch, so the deployed s
 
 Practice: 1 A, 2 B, 3 C, 4 D, 5 A, 6 B, 7 D, 8 C, 9 B, 10 C, 11 D, 12 A, 13 D, 14 C, 15 A
 
-Marked against the answer key in this step's README: 10 of 10 right. The README has ten questions, so answers 11 to 15 have no matching question. The practice questions aren't graded.
+Marked against the answer key in this step's README: 15 of 15 right. Answers 11 to 15 were marked after the README grew to fifteen questions. The practice questions aren't graded.
 
 1. **A (right).** A tool links to its widget through its metadata, which names the `ui://` resource.
 2. **B (right).** The widget runs in a sandbox that allows only what it declares; live data comes through a tool call via the host.
@@ -196,7 +196,11 @@ Marked against the answer key in this step's README: 10 of 10 right. The README 
 8. **C (right).** A thread on your own computer runs only while that computer is awake with Remote Control on.
 9. **B (right).** The model chooses a widget through the tools' names and descriptions, so fix the descriptions.
 10. **C (right).** Test the widget on its own with sample data first, then in each client.
-11. to 15. No questions 11 to 15 in the README, so there is no key for them.
+11. **D (right).** A widget's tool calls go through the host as the signed-in user, so the server checks them like any other call.
+12. **A (right).** MCP Apps pass the host's theme into the widget, so it matches the chat around it.
+13. **D (right).** Widgets must be accessible: never colour alone, and they work with keyboards and screen readers.
+14. **C (right).** The sandbox blocks outside origins unless declared, so a self-contained bundle needs nothing from outside.
+15. **A (right).** Hiding a tool from the model is not access control; the server checks every call, whoever sends it.
 
 ## Reflection
 
