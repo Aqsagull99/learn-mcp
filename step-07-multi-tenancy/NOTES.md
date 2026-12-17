@@ -50,7 +50,7 @@ Nothing is shared with step 6, so step 6 stays live while it is graded.
 
 ## Practice questions: answer key
 
-Practice: 1 D, 2 B, 3 A, 4 C, 5 B, 6 D, 7 C, 8 A, 9 B, 10 C
+Practice: 1 D, 2 B, 3 A, 4 C, 5 B, 6 D, 7 C, 8 A, 9 B, 10 C, 11 A, 12 B, 13 D, 14 A, 15 D
 
 These answers and explanations are from the answer section of the official Step 07 README. The practice questions aren't graded.
 
@@ -64,3 +64,8 @@ These answers and explanations are from the answer section of the official Step 
 8. **A.** Per-company limits hold back one company's heavy load, and a dedicated tier is the next step. The other options describe different problems.
 9. **B.** Tell the coding agent where to read, and enforce the rules that must always hold with a check that blocks the change. A reminder blocks nothing, and a reviewer someone has to remember to run is not reliable.
 10. **C.** Per-company single sign-on links the company's own identity provider to its organization. An email domain, a deployment per company, or a value the client can change are not safe ways to choose the company.
+11. **A.** Closing a company must reach every place its data lives: Neon rows, KV keys under its prefix, Durable Objects and any dedicated database. Leaving rows behind, taking every company offline, or keeping personal data with no reason are wrong.
+12. **B.** A schema per company sits between shared tables and a database per company; for many small companies, shared tables with row-level security are usually simpler. Every schema must stay in step, the schema still needs a verified tenant, and there is no pricing rule behind it.
+13. **D.** One tenant router is one place to get right and to test, and tools stay the same on every tier. Copying the choice into every tool, doubling the tools, or letting the model influence where data goes are wrong.
+14. **A.** Membership and role are re-checked in the database on every request, so a removal takes effect on the next call. Trusting the token until it expires, waiting for a refresh, or leaving it to the client are wrong.
+15. **D.** Invitations from the organization plugin decide membership and role, so no one picks their own company. An email domain, a company from tool input, or letting new users pick from every company are not safe.
