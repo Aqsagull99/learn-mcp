@@ -1,6 +1,6 @@
 # Step 12 notes: Queues
 
-**Live MCP server:** not deployed yet (will be `https://learn-mcp-step-12.aqsa-gull-dev-ai99-210.workers.dev/mcp`)
+**Live MCP server:** `https://learn-mcp-step-12.aqsa-gull-dev-ai99-210.workers.dev/mcp`
 
 ## This step's own resources
 
@@ -9,7 +9,7 @@ Nothing that the Worker uses is shared with step 11, so step 11 stays live while
 | Resource | Name | Status |
 | --- | --- | --- |
 | Cloudflare account | the second, bootcamp-only account (`cf` profile `bootcamp-2`) | profile bound to this folder on 2026-12-17; `cf auth whoami` shows the account starting `2102326a` |
-| Worker | `learn-mcp-step-12` at `https://learn-mcp-step-12.aqsa-gull-dev-ai99-210.workers.dev` | not deployed yet |
+| Worker | `learn-mcp-step-12` at `https://learn-mcp-step-12.aqsa-gull-dev-ai99-210.workers.dev` | deployed 2026-12-17 to the second account (version `9ba60faa`): producer for the import queue, consumer of the import queue and its dead-letter queue |
 | D1 (sign-in data) | `learn-mcp-step-12-auth` (id `36448379-36ff-46ab-a031-5f5af325f4c9`) | created 2026-12-17 in APAC; migrations `0001_auth` and `0002_tenants` applied locally, then remotely |
 | KV (settings cache) | `learn-mcp-step-12-settings` (id `78d66cc7649e4372b46b33ca8fa5de2e`) | created 2026-12-17 |
 | Neon branch, production | `step-12` | made from `step-11` on 2026-12-17 with its own read-write compute; both tenant databases at migration 0012; new `stockroom_connector` password (in `.secrets.db-prod`, git-ignored) |
@@ -107,6 +107,17 @@ Neon's Free plan allows 10 branches per project, and each test run makes one `te
    - **Slow test:** the cross-tenant "every tool" test calls every tool in turn over Neon. It took 27.6 seconds before this step and went over the 30-second limit with the two new calls, so it now has its own limit of 60 seconds.
    - **Full suite:** the first run lost its internet connection part-way: Neon couldn't be reached ("cannot connect", `ENOTFOUND console.neon.tech`), and 24 tests in 10 files failed. The other 18 files passed. I ran those 10 files again on a working connection, and all 103 of their tests passed. So all 28 files pass.
 
+7. **Deployed and ready to test (2026-12-17).**
+   - **Deploy:** a new Worker's secret can't be set before the Worker exists (step 11 found this), so Claude generated a new random `BETTER_AUTH_SECRET` into a temporary file outside the repo, deployed with `npm run deploy -- --secrets-file <file>` and deleted the file. The value was never shown. The deploy created the `UserState` Durable Object class, listed every binding (including the `ORDER_IMPORTS` queue), and set the Worker as the producer for `learn-mcp-step-12-order-imports` and the consumer of both queues.
+   - **Checks:** `/` answers "learn-mcp-step-12 is running", `/mcp` without a token answers 401, and the protected-resource metadata answers 200. Sign-up answered 500 for a few seconds right after the deploy, while the new version spread, then 200 every time with `curl`. (From Node on my machine the first request to any workers.dev address gets an HTML 404, for step 11 too, so I trust `curl` for this check.)
+   - **Sample CSV:** `samples/sample-import.csv`, 12 rows in 10 orders, using the demo company's customers and products. Checked with the server's own `planImport`: rows 7 (quantity "two"), 8 (2026-02-30), 9 (a date in 2027) and 12 (price -100) are rejected at once; the other 8 rows go to the queue as 6 orders. In the background, row 10 (customer "Lahore Mega Mart") and row 11 (product "Green Tea 250g") fail. Expected end: 6 rows imported as 4 orders (IMP-001, IMP-002, IMP-003, IMP-010), 6 rows failed.
+   - **Queue backlog before testing** (`npx cf queues metrics get <queue-id>`): `order-imports` 0 messages, `order-imports-dlq` 0 messages.
+   - **The sign-in database is new**, so I sign up again and connect Claude and ChatGPT. My new companies start empty, so Claude copies the demo sales into each (`npm run db:seed-mine -- <orgId> .secrets.db-prod`) before I import the sample.
+   - **Signed up and seeded (2026-12-17):** I signed up again in both clients and each `who_am_i` showed me as admin of my own company: Claude's company `TKhM4oMHmZkleNtQFvkQHKjdhVN1DHv6` and ChatGPT's company `rxGORzD6xtfB9evP2kKqoh6aKJIDjcuo` (both confirmed in the remote D1 with `npx cf d1 query`). Claude copied the demo sales into each: 8 categories, 12 customers, 15 products, 306 orders and 762 order lines.
+   - **Claude test (2026-12-17):** pasting the sample CSV, Claude called `bulk_import_orders` and then `get_import_status`, and the import was already finished: 6 of 12 rows in 4 orders (IMP-001, IMP-002, IMP-003, IMP-010), 6 rows failed with the expected reasons (rows 7, 8, 9 and 12 at once; row 10 unknown customer and row 11 unknown product from the consumer). Exactly as planned. Saved as `claude.png`.
+   - **ChatGPT test (2026-12-17):** ChatGPT asked permission to use the server first, then `bulk_import_orders` answered "running": 12 rows, 8 rows queued as 6 orders, 4 rejected at once (rows 7, 8, 9, 12), with the import id. A second prompt made it call `get_import_status`, which answered "finished": 6 rows imported, 6 failed, 4 orders, 0 pending, with the same six reasons as in Claude. Saved as `chatgpt.png`.
+   - **Queue backlog right after both imports** (`npx cf queues metrics get`): `order-imports` 0 and `order-imports-dlq` 0. The consumer had already taken every message within about a minute, and none reached the dead-letter queue, because unknown customers and products are recorded as failed rows, not retried.
+
 ## Useful commands
 
 - `npm run db:migrate:all -- .secrets.db-prod`: apply new Neon migrations (here 0013) to every tenant database on `step-12`.
@@ -118,5 +129,7 @@ Neon's Free plan allows 10 branches per project, and each test run makes one `te
 - `npm run migrate:local`, then `npm run migrate:remote`: the auth migrations, local first.
 - `npm run db:connector-password -- .secrets.db-prod`: a new password for `stockroom_connector` on `step-12` (then every Hyperdrive config on that branch must use it).
 - `npx cf hyperdrive create --body "$(tr -d '\r\n' < hyperdrive.json)"` (Git Bash): a Hyperdrive config from a git-ignored request file; on Windows `npx` cuts an argument at a new line, so the file is joined into one line first.
+- `npm run deploy -- --secrets-file <file outside the repo>`: the first deploy of a new Worker with its secret.
+- `npx cf queues list`, then `npx cf queues metrics get <queue-id>`: how many messages wait in a queue (backlog) and how old the oldest is.
 - `npx cf deploy --dry-run`: builds the Worker and lists its bindings without uploading anything.
 - `npm run db:migrate:all -- .secrets.db-prod`: bring every tenant database on `step-12` to the latest migration.
