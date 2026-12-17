@@ -53,3 +53,9 @@ npm run deploy
 - **What I learned:** In MCP, tools, resources and prompts have different purposes: tools perform actions, resources provide data, and prompts give reusable instructions. I also learned that the model selects tools, while how resources and prompts are discovered and used depends on the MCP client.
 - **What was hard, and how I got past it:** Testing resources and prompts in ChatGPT was difficult, because they weren't available there the way tools are. Sometimes I typed my own question into the prompt's argument by mistake, and ChatGPT sometimes added follow-up suggestions to a note's summary that weren't in the original note. I tried to understand these issues by checking the actual note content and comparing Claude's and ChatGPT's results.
 - **What I will learn next on my own:** I want to learn more about change notifications for MCP resources, prompt arguments, and how different MCP clients support resources and prompts. I also want to understand how to keep AI summaries accurate and reliable against the original data.
+
+## Practice questions
+
+Practice: 1 D, 2 A, 3 B, 4 C, 5 D, 6 A, 7 B, 8 C, 9 D, 10 B, 11 C, 12 B, 13 A, 14 D, 15 A
+
+This is the answer key from the Step 03 README (checked against it, all fifteen match). The practice questions are not graded.
