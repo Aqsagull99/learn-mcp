@@ -49,10 +49,12 @@ Neon's Free plan allows 10 branches per project, and each test run makes one `te
    - **Consumer of the dead-letter queue:** `maxBatchSize: 10`, `maxBatchTimeout: 5`, `maxRetries: 5`, `retryDelay: 30`. It only marks rows failed, so small batches are enough. Without a consumer its messages would expire (24 hours on the Free plan) and the import would never finish.
    - The `queue()` handler itself comes in instruction 5. Until then, don't deploy: the queues would have a consumer that can't handle messages.
    - Checked: `npm run typecheck` passes, and `npx cf deploy --dry-run` lists `env.ORDER_IMPORTS` as a Queue binding and puts both consumers in the built config.
+   - **Password rotated.** While checking the built config, Claude printed `.cloudflare/output/.../worker.config.json`, which holds the local Hyperdrive connection strings, so the `stockroom_connector` password for `step-12` appeared in the chat. It was never committed or sent to any other service, but I asked Claude to change it: `npm run db:connector-password -- .secrets.db-prod` set a new one (the old one stopped working at once), `npx cf hyperdrive edit <id> --body ...` gave both Hyperdrive configs the new password (caching still off; the request files were deleted), `.env` was rewritten, and the old build output deleted. Both new connector logins were tested (`neondb` and `stockroom_acme`). Lesson: never print files under `.cloudflare/`, because the build copies local secrets into them.
 
 ## Useful commands
 
 - `npx cf queues create --queue-name <name>`: create a queue (run by Claude with my OK).
+- `npx cf hyperdrive edit <id> --body "$(tr -d '\r\n' < file.json)"`: give an existing Hyperdrive config a new origin password, from a request file that is deleted afterwards.
 
 - `npx cf auth activate bootcamp-2 .` and `npx cf auth whoami`: bind this folder to the second account and check which account `cf` uses.
 - `npx cf d1 create --name learn-mcp-step-12-auth --primary-location-hint apac` and `npx cf kv namespaces create --title learn-mcp-step-12-settings`: this step's own D1 database and KV namespace.
