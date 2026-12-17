@@ -256,7 +256,7 @@ The connector role got a new password on both step-08 branches, so step 8 no lon
 
 Practice: 1 A, 2 D, 3 B, 4 C, 5 B, 6 A, 7 D, 8 B, 9 C, 10 D, 11 D, 12 C, 13 C, 14 A, 15 A
 
-Marked against the answer key in this step's README: 10 of 10 right. The README has ten questions, so answers 11 to 15 have no matching question or key and are not marked.
+Marked against the answer key in this step's README: 15 of 15 right. Answers 11 to 15 were marked after the README grew to fifteen questions.
 
 1. **A (right).** Similarity only means something when the question and the passages come from the same model; vectors from two models are on different maps, even at the same length. (Domain 6, 6.4 Grounding and Source Citation; book 19.14)
 2. **D (right).** When the policies don't cover the question, the tool abstains, so the model says so plainly instead of presenting the nearest wrong rule or answering from its training. (Domain 6, 6.4; book 19.15)
@@ -268,7 +268,11 @@ Marked against the answer key in this step's README: 10 of 10 right. The README 
 8. **B (right).** The column must match the model's dimensions, so inserts fail on the mismatch; the fix is `vector(1024)`. pgvector doesn't truncate, pad or ignore numbers. (Domain 6, 6.4; field guide F4)
 9. **C (right).** A small table scans quickly and exactly, so the index can wait; forcing it trades exactness for speed it doesn't need yet. (Domain 5, 5.1 Generation Mechanics and Model Options; book 19.14)
 10. **D (right).** Grounding is checked by comparing each cited line with the expected document and line in the question set; a citation's presence, the answer's length or the model grading itself are not evidence. (Domain 4, 4.1; book 19.16)
-11. to 15. No questions 11 to 15 in the README, so there is no key to explain them from.
+11. **D (right).** A passage that holds one rule makes the match, the citation and the answer all about the same thing; mixing rules, whole documents or splitting by size can't be cited to one rule. (Domain 6, 6.4 Grounding and Source Citation; book 19.13)
+12. **C (right).** Distance is the opposite of similarity: 0 means the same direction, so the lower number is the closer match. (Domain 5, 5.1 Generation Mechanics and Model Options; field guide F4)
+13. **C (right).** A threshold is a measured trade-off, so it is tuned on the question set and kept in CI; removing it, judging per call or changing it per user measures nothing. (Domain 4, 4.1 Evaluation Design; book 19.16)
+14. **A (right).** The `AI` binding runs bge-m3 on Cloudflare beside the Worker, and the same model embeds passages and questions; Postgres only stores and compares vectors. (Domain 2, 2.3 Configuration and SDLC Integration; field guide F4)
+15. **A (right).** The question set measures both kinds of question with the same rules every time, so a gain and a loss both show; a hand test, a speed check or an opinion don't. (Domain 4, 4.1 Evaluation Design; book 19.16)
 
 ## Reflection
 
