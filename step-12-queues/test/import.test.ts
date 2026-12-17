@@ -137,10 +137,11 @@ describe("bulk_import_orders through MCP", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  // Filtered by company too: the test owner role has BYPASSRLS on Neon, so the policies alone would not narrow it.
   const importsOf = (orgId: string) =>
     asOwnerFor(orgId, async (client) => ({
-      imports: (await client.query("select import_id::text, created_by, total_rows, total_orders, status from imports order by created_at")).rows,
-      rows: (await client.query("select import_id::text, row_no, order_ref, outcome, reason from import_rows order by row_no")).rows,
+      imports: (await client.query("select import_id::text, created_by, total_rows, total_orders, status from imports where org_id = $1 order by created_at", [orgId])).rows,
+      rows: (await client.query("select import_id::text, row_no, order_ref, outcome, reason from import_rows where org_id = $1 order by row_no", [orgId])).rows,
     }));
 
   it("records the import and its rejected rows, sends whole orders with the envelope, and answers with the import id", async () => {

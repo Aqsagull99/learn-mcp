@@ -60,6 +60,36 @@ Neon's Free plan allows 10 branches per project, and each test run makes one `te
    - Until the consumer exists (instruction 5), the test log shows "Expected default export ... to define a `queue()` function" for the imports the data matrix and cross-tenant suites really send, and those messages go to the dead-letter queue. The tests still pass.
    - **File uploads, later:** the CSV travels inside the tool call, so it passes through the model's context; that is why there is a 100,000-character limit. Once clients support MCP's File Uploads extension, `bulk_import_orders` could instead return a pre-signed upload URL for Cloudflare R2 under an `org:<orgId>:imports:<importId>` key; the client would send the file straight there, and the tool would read it from R2, so big files never pass through the chat.
 
+5. **Added the queue consumers (2026-12-17).** `src/import-consumer.ts`, wired into the Worker as `queue(batch, env)` in `src/index.ts`; `batch.queue` says which queue a batch came from.
+   - **Tenant module:** `resolveBackgroundTenant(db, envelope)` in `src/tenant.ts` turns a message's envelope back into a tenant context. It reads the person's membership and role and the company's tier from D1 at that moment. Unlike `resolveTenant`, it doesn't throw for a removed person, because the consumer still needs the company's database to record the refusal.
+   - **For each message of the import queue:**
+     1. Check it against the Zod schema.
+     2. Resolve the envelope.
+     3. Check that the import exists in that company's database and was started by that user.
+     4. Stop if the import is already refused.
+     5. Re-check that the user is still a member and still an admin. If not, mark the import refused with the reason and write nothing.
+     6. Write each order in its own `forTenant` transaction, which finds the customer and products, inserts the order (with the CSV's date and the importer as `created_by`) and its lines (the CSV's price, or the list price when empty), and inserts the ledger rows. Each transaction first checks that the import is still queued, so a refusal stops the rest even inside a batch.
+   - **No duplicates:** each order's ledger rows (key: company, import id, row number) commit with the order. A retried message finds its rows already there and skips. Two deliveries at the same moment both get past the first check, but the second waits on the same keys, finds them taken, and rolls its order back.
+   - **Which errors retry and which don't:**
+     - An unknown customer or product, or a value the database refuses: the rows are recorded as failed with a reason and the message is acknowledged. Retrying would fail the same way.
+     - A message that doesn't match the schema, or whose import isn't in the envelope's company or was started by someone else: logged and acknowledged (dropped). It can never succeed.
+     - The user removed or demoted: the import is refused and the message acknowledged.
+     - Anything else (Neon, Hyperdrive or D1 unreachable, a timeout): `message.retry()` with 10, 20, then 30 seconds' delay. After 3 retries the message goes to the dead-letter queue.
+     - Each message is acknowledged or retried on its own, so one failing message doesn't make the others in its batch repeat.
+   - **Dead-letter queue consumer:** for each message it resolves the envelope, checks the import belongs to that company and user, and marks every row without an outcome as failed ("the server failed to process it after 4 tries"). Rows already imported keep their outcome. So every import finishes instead of waiting until its messages expire (24 hours on the Free plan, or four days with a paid retention setting).
+   - **Tests, `test/import-consumer.test.ts` (11):**
+     - CSV date and price or list price, and the ledger.
+     - Redelivery one after another and at the same time makes no second order.
+     - Unknown customer and product become failed rows.
+     - An invalid message is dropped.
+     - An enterprise company's import goes to its own database.
+     - **The user removed part-way** and **the user demoted part-way:** the rest of the import is refused and nothing more is written.
+     - An envelope naming another company, or another person, writes nothing.
+     - A database that can't be reached is retried.
+     - The dead-letter queue closes out rows.
+     - One import through the real local queue, end to end.
+   - **Found while testing:** the tests' owner role has BYPASSRLS on Neon, so a count "as the owner for one company" counted every company's rows. The test helpers now also filter by `org_id`. The Worker isn't affected: it uses the connector role, which has no BYPASSRLS.
+
 ## Useful commands
 
 - `npm run db:migrate:all -- .secrets.db-prod`: apply new Neon migrations (here 0013) to every tenant database on `step-12`.

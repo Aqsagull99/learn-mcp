@@ -7,6 +7,7 @@ import { registerAccountTools } from "./account-tools";
 import { type Auth, createAuth } from "./auth";
 import { registerCompanyTools } from "./company-tools";
 import { registerDraftTools } from "./draft-tools";
+import { consumeQueue } from "./import-consumer";
 import { registerImportTools } from "./import-tools";
 import { acceptInvitation, InvitationError } from "./members";
 import { registerOrderTools } from "./order-tools";
@@ -166,5 +167,11 @@ export default {
     }
 
     return new Response("Not found", { status: 404 });
+  },
+
+  // Bulk order imports (step 12): batches from the import queue and its
+  // dead-letter queue, told apart by batch.queue (src/import-consumer.ts).
+  async queue(batch, env): Promise<void> {
+    await consumeQueue(batch, env);
   },
 } satisfies ExportedHandler<Env>;

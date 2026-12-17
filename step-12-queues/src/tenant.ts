@@ -241,3 +241,43 @@ export type TenantEnvelope = z.infer<typeof tenantEnvelopeSchema>;
 export function envelopeOf(ctx: TenantContext): TenantEnvelope {
   return { orgId: ctx.orgId, userId: ctx.userId, requestId: ctx.requestId };
 }
+
+/** Background work's view of the person it acts for, read now, not when the work began. */
+export interface BackgroundTenant {
+  /**
+   * The context to route the work's database calls (shared or dedicated, by the
+   * company's tier now). Its role is the person's current role, or "member" if
+   * they are no longer in the company: use `authority` to decide what it may do.
+   */
+  ctx: TenantContext;
+  /** Whether the person is still in the company, and with which role (null if not). */
+  authority: { member: boolean; role: Role | null };
+}
+
+/**
+ * Turns a message's envelope back into a tenant context, for a queue consumer
+ * (and later Workflows and tasks). Like resolveTenant(), it reads the person's
+ * membership, role and the company's tier from D1 now, because the user may
+ * have been removed or demoted since the work began (AGENTS.md, "Authority at
+ * run time"). Unlike resolveTenant(), it doesn't refuse a removed person: the
+ * consumer still needs the company's database to record that the work was
+ * refused. The caller checks `authority` before any consequential write.
+ */
+export async function resolveBackgroundTenant(db: D1Database, envelope: TenantEnvelope): Promise<BackgroundTenant> {
+  const { orgId, userId, requestId } = tenantEnvelopeSchema.parse(envelope);
+  const row = await db
+    .prepare(
+      `select (select m."role" from "member" m where m."userId" = ? and m."organizationId" = ?) as role,
+              (select t."tier" from "tenants" t where t."org_id" = ?) as tier,
+              (select t."database_binding" from "tenants" t where t."org_id" = ?) as binding`,
+    )
+    .bind(userId, orgId, orgId, orgId)
+    .first<{ role: string | null; tier: string | null; binding: string | null }>();
+
+  const member = typeof row?.role === "string";
+  const role: Role | null = member ? (row!.role!.split(",").some((r) => r.trim() === "admin") ? "admin" : "member") : null;
+  const tier: Tier = row?.tier === "enterprise" ? "enterprise" : "shared";
+  const ctx: TenantContext = Object.freeze({ orgId, userId, role: role ?? "member", tier, requestId });
+  if (tier === "enterprise") dedicatedBinding.set(ctx, row?.binding ?? "");
+  return { ctx, authority: { member, role } };
+}
