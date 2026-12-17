@@ -189,3 +189,9 @@ It copies all five tables and `staging.flat_sales` in one transaction, keeps the
 - **What I learned:** I learned how to create and manage branches in Neon and understood their purpose. I also learned how to handle Neon connection issues, including the duplicate prefix in `.dev.vars` and the `channel_binding` problem.
 - **What was hard, and how I got past it:** Understanding database anomalies was challenging. I explored update, insert and delete anomalies through SQL queries, using examples such as Al-Noor having two different cities and Bismillah Traders disappearing from the data.
 - **What I will learn next on my own:** I want to learn more about PostgreSQL, especially how database relationships, primary keys, foreign keys and tenant isolation work together to keep business data accurate and secure.
+
+## Practice questions
+
+Practice: 1 C, 2 A, 3 D, 4 B, 5 A, 6 C, 7 B, 8 D, 9 A, 10 C, 11 D, 12 C, 13 B, 14 B, 15 A
+
+This is the answer key from the Step 05 README (checked against it, all fifteen match). The practice questions are not graded.
