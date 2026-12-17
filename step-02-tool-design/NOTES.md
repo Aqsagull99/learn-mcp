@@ -55,3 +55,9 @@ Screenshots: `claude.png`, `claude-delete.png`, `chatgpt.png`, `chatgpt-list.png
 - **What I learned:** Every tool should have a clear name, description and input schema. A separate tool for each action works better, and annotations tell the host whether a tool is destructive or read-only.
 - **What was hard, and how I got past it:** At first, ChatGPT made its own reminder instead of calling `create_note`. When I selected the MCP plugin with `@`, it used the right tool. Claude also asked for confirmation before deleting, because of the destructive annotation.
 - **What I will learn next on my own:** I want to learn to design tool requirements and input schemas well before coding, and to test tools properly in different MCP clients.
+
+## Practice questions
+
+Practice: 1 B, 2 A, 3 C, 4 D, 5 A, 6 B, 7 D, 8 A, 9 C, 10 D, 11 A, 12 C, 13 D, 14 C, 15 B
+
+This is the answer key from the Step 02 README (checked against it, all fifteen match). The practice questions are not graded.
