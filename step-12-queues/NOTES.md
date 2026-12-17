@@ -88,6 +88,7 @@ Neon's Free plan allows 10 branches per project, and each test run makes one `te
      - A database that can't be reached is retried.
      - The dead-letter queue closes out rows.
      - One import through the real local queue, end to end.
+   - **Full suite:** 298 of 299 tests passed in 27 files. The one failure was `test/isolation.test.ts`, which lists every migration by name and didn't have `0013_order_imports.sql` yet. Added it, and the file passes (10 of 10). With the consumer in place, the "Expected default export ... `queue()`" messages are gone from the test log.
    - **Found while testing:** the tests' owner role has BYPASSRLS on Neon, so a count "as the owner for one company" counted every company's rows. The test helpers now also filter by `org_id`. The Worker isn't affected: it uses the connector role, which has no BYPASSRLS.
 
 ## Useful commands
