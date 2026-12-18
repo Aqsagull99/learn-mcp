@@ -129,6 +129,48 @@ Neon's Free plan allows 10 branches per project. On 2026-12-18 the first project
      - The report queries are in the query check, with a report seeded in another company so a missing filter would show.
    - **Result:** the 6 changed test files passed 60 of 61 tests at first. The errored-run test failed because it asked for the run's status after the test watcher was disposed, and disposing clears the run's local state. With the status read before the watcher is disposed, that test passes, and `tsc` passes.
 
+7. **Added the approval wait, the publish step and `approve_report` (2026-12-18).**
+   - **Wait.** After "save report", the run calls `step.waitForEvent("wait for decision", { type: "report-decision", timeout: "3 days" })`. Three days covers a weekend, and the Free plan keeps a finished run's state for 3 days anyway. If no decision comes, the wait throws, and the step "mark expired" ends the report `expired` with a reason.
+   - **What happens to the instance while it waits:**
+     - Its status is `waiting`. It uses no CPU and holds no memory: the Worker isn't running, and only the saved results of the finished steps are kept.
+     - It doesn't count toward the 100 concurrent-instance limit of the Free plan, and it survives a redeploy.
+     - When `approve_report` calls `instance.sendEvent(...)`, Cloudflare wakes the run. `run()` replays from the top, every finished step hands back its saved result without touching Neon, and the wait returns the event's payload.
+     - An event sent before the run reaches the wait is kept until it does.
+   - **`approve_report({ report_id, decision })`:**
+     - It is for admins only, with the role read from D1 on this request (the step 4 role).
+     - It checks that the report is in the caller's company and is `awaiting_approval`. A running or already decided report is refused with a clear message.
+     - It sends the event with `{ decidedBy, decision, requestId }`, all taken from the verified context and none from input.
+     - If the run isn't waiting any more, it says so.
+     - Annotations: not read-only, not destructive, idempotent (once decided, a repeat is refused and changes nothing), not open-world.
+   - **The publish step re-checks authority.** The run checks the payload with Zod. Then the "publish" (or "reject") step, right before writing, reads from D1 that the approver is still an admin of the company and, to publish, that the starter is still a member.
+     - If either right is gone, the report ends `refused` with a clear reason (`DECIDER_NOT_ADMIN` or `STARTER_GONE_BEFORE_PUBLISH`), and nothing is published.
+     - Otherwise it sets `published` or `rejected`, with `decided_by` and `decided_at`, guarded by `where status = 'awaiting_approval'`, so a retry changes nothing.
+     - `END_REPORT_SQL` now also ends a waiting report (for "expired"), but never a decided one.
+   - **Tests:**
+     - In `test/sales-report.test.ts` (the Workflow), using `mockEvent` and `forceEventTimeout`:
+       - approve leads to `published`, with `decided_by`;
+       - self-approval;
+       - reject leads to `rejected`;
+       - a timeout leads to `expired`;
+       - a decision from a plain member is refused;
+       - an invalid decision event is refused;
+       - **the approver demoted between approval and publish leads to refused**;
+       - the starter removed before publish leads to refused;
+       - an admin can still reject the report of someone who left.
+     - In `test/report-tools.test.ts`:
+       - the full flow through the tools (start, wait, approve, published);
+       - a member is refused;
+       - a report that is still running, or already expired, is refused;
+       - another company's report reads like an unknown id;
+       - a run that isn't waiting;
+       - a demotion between approval and publish, through the tools;
+       - the annotations.
+     - `approve_report` was added to the data matrix, the cross-tenant suite (it must refuse the other company's report), the tenant-context suite, the rate-limit suite and the query check (`DECIDE_REPORT_SQL`).
+   - **Result:**
+     - The first full run broke when the internet dropped (`ENOTFOUND console.neon.tech`). It still showed two real problems: the word "tier" in a `report-tools.ts` comment (the architecture check forbids it in tool files), and Workflow tests that need more than 30 seconds, because a whole run (12 months), plus a 10-second retry delay, plus the wait and publish, is longer than that.
+     - With both fixed (those tests now get 90 seconds), the full suite gave **351 of 353**. The last 2 were also timeouts, so they got 90 seconds too, and `test/sales-report.test.ts` then passed **24 of 24**.
+     - So all 353 tests pass. The full suite takes about 32 minutes.
+
 ## Commands I learned
 
 - `npx cf auth activate <profile> .`: bind a Cloudflare login profile to this folder, so every `cf` command here uses that account.

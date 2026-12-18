@@ -211,11 +211,12 @@ function attemptsOn(victim: Company): Record<string, Record<string, unknown>[]> 
     // the other company's report, by its id, reads like an id that doesn't exist.
     start_sales_report: [{ year: 2026 }],
     get_report_status: [{}, { report_id: reportIds.get(victim.orgId) }],
+    approve_report: [{ report_id: reportIds.get(victim.orgId), decision: "approve" }],
   };
 }
 
 /** Tools that must refuse every attempt above, not just stay quiet. */
-const MUST_REFUSE = new Set(["create_order", "remove_member"]);
+const MUST_REFUSE = new Set(["create_order", "remove_member", "approve_report"]);
 
 describe.each([
   ["A (shared) reaching for B (dedicated)", () => [A, B] as const],

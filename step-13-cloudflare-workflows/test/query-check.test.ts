@@ -86,6 +86,7 @@ const EXEMPT: Record<string, string> = {
   SAVE_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
   END_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
   INSERT_REPORT_SQL: "writes one row with org_id = $1; WITH CHECK refuses any other company",
+  DECIDE_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
 };
 
 /** True when a result holds nothing: no rows, or only zeros, nulls and empty text. */

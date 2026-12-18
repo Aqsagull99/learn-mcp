@@ -28,6 +28,34 @@ export const reportParamsSchema = z
   .strict();
 export type ReportParams = z.infer<typeof reportParamsSchema>;
 
+/**
+ * The event approve_report sends to a waiting run. Its type must match
+ * step.waitForEvent's: letters, digits, "-" and "_" only (no dots).
+ */
+export const DECISION_EVENT = "report-decision";
+
+/**
+ * How long a saved report waits for an admin's decision before it expires.
+ * Three days: long enough for a weekend, and the Free plan keeps a finished
+ * run's state for 3 days, so a decision window longer than that buys little.
+ */
+export const DECISION_TIMEOUT = "3 days";
+export const DECISION_TIMEOUT_TEXT = "3 days";
+
+/**
+ * What the event carries. decidedBy and requestId come from the approving
+ * admin's verified context in approve_report, never from tool input; the run
+ * parses the payload with this schema before trusting it.
+ */
+export const decisionSchema = z
+  .object({
+    decidedBy: z.string().min(1).max(200),
+    decision: z.enum(["approve", "reject"]),
+    requestId: z.string().min(1).max(200),
+  })
+  .strict();
+export type Decision = z.infer<typeof decisionSchema>;
+
 /** One product's sales in one month: ids and numbers only, no names. */
 const productPartSchema = z.object({ productId: z.number().int(), units: z.number().int(), revenueCents: z.number().int() });
 /** One customer's purchases in one month. */

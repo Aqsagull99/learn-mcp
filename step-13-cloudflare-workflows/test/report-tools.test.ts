@@ -66,8 +66,9 @@ describe("start_sales_report", () => {
       expect(started.content[0].text).toContain(`get_report_status with report_id ${reportId}`);
 
       // The run the tool created, with the tenant envelope and the report as its params.
+      // It saves the report, then waits for an admin's decision.
       const [run] = await watcher.get();
-      await run.waitForStatus("complete");
+      await run.waitForStepResult({ name: "save report" });
 
       const done = await status({ report_id: reportId });
       expect(done.isError).toBeFalsy();
@@ -86,6 +87,14 @@ describe("start_sales_report", () => {
       expect(text).toContain("Revenue 4,000.00 from 3 order(s)");
       expect(text).toContain("Best month: 2026-01 (2,800.00)");
       expect(text).toContain("Top products: Green Tea 2,000.00, Crisps 1,500.00, Black Tea 500.00.");
+      expect(text).toContain("approve_report");
+
+      // The admin approves it through the tool; the waiting run wakes and publishes it.
+      const approved = await callTool(adminToken, "approve_report", { report_id: reportId, decision: "approve" });
+      expect(approved.isError).toBeFalsy();
+      expect(approved.structuredContent).toEqual({ report_id: reportId, decision: "approve", sent: true });
+      await run.waitForStatus("complete");
+      expect((await status({ report_id: reportId })).structuredContent).toMatchObject({ status: "published", finished: true, current_step: null });
     } finally {
       await watcher.dispose();
     }
@@ -97,7 +106,7 @@ describe("start_sales_report", () => {
       const thisYear = new Date().getUTCFullYear();
       const started = await start({}, memberToken);
       expect(started.structuredContent.year).toBe(thisYear);
-      await (await watcher.get())[0].waitForStatus("complete");
+      await (await watcher.get())[0].waitForStepResult({ name: "save report" });
     } finally {
       await watcher.dispose();
     }
@@ -220,5 +229,85 @@ describe("the report tools' annotations", () => {
     const find = (name: string) => listed.result.tools.find((t) => t.name === name)?.annotations;
     expect(find("get_report_status")).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(find("start_sales_report")).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+    expect(find("approve_report")).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  });
+});
+
+describe("approve_report", () => {
+  const approve = (reportId: string, as = adminToken, decision = "approve") => callTool(as, "approve_report", { report_id: reportId, decision });
+
+  it("refuses a member who isn't an admin, and sends nothing", async () => {
+    const reportId = await seedReport({ createdBy: memberId, status: "running" });
+    const result = await approve(reportId, memberToken);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("403 Forbidden: only company admins can approve or reject sales reports");
+  });
+
+  it("refuses a report that is still being built", async () => {
+    const reportId = await seedReport({ createdBy: memberId, monthsRead: 4 });
+    const result = await approve(reportId);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("still being built");
+  });
+
+  it("refuses a report that is already decided or stopped, and changes nothing", async () => {
+    const reportId = await seedReport({ createdBy: memberId, status: "expired", reason: "No admin decided in time." });
+    const result = await approve(reportId, adminToken, "reject");
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("already expired");
+    expect((await status({ report_id: reportId })).structuredContent.status).toBe("expired");
+  });
+
+  it("finds another company's report like an unknown id, for an admin of another company", async () => {
+    const outsider = await signUp("approve-outsider");
+    const outsiderToken = await connect(outsider.cookie);
+    const reportId = await seedReport({ createdBy: memberId, status: "running" });
+    const result = await approve(reportId, outsiderToken);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(`No report ${reportId} that you can see`);
+  });
+
+  it("says so when the report's run isn't waiting any more", async () => {
+    // A report row that says it waits, with no run behind it (as after Cloudflare forgot an old run).
+    const reportId = crypto.randomUUID();
+    await asOwnerFor(orgId, (client) =>
+      client.query(
+        `insert into sales_reports (org_id, report_id, created_by, year, status, months_read, summary) values ($1, $2, $3, 2026, 'awaiting_approval', 12, $4::jsonb)`,
+        [orgId, reportId, memberId, JSON.stringify({ year: 2026, revenue: 0, orders: 0, units: 0, months: [], topProducts: [], topCustomers: [], productsSold: 0, customersWhoBought: 0 })],
+      ),
+    );
+    const result = await approve(reportId);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("isn't waiting any more");
+  });
+
+  // A whole run (12 months) plus a 10-second retry delay: longer than the 30-second default.
+  it("does not publish when the approver is demoted between approval and publish", { timeout: 90_000 }, async () => {
+    // A second admin approves a member's report, then loses the admin role before the publish step runs.
+    const starter = await joinAsMember("approve-starter");
+    const approver = await joinAsMember("approve-demoted");
+    await env.DB.prepare(`update "member" set "role" = 'admin' where "userId" = ?`).bind(approver.userId).run();
+    const watcher = await introspectWorkflow(env.SALES_REPORTS);
+    try {
+      // The publish step's first try fails, so it runs again 10 seconds later: after the demotion.
+      await watcher.modifyAll(async (m) => {
+        await m.mockStepError({ name: "publish" }, new Error("Neon timeout"), 1);
+      });
+      const started = await start({ year: 2026 }, starter.token);
+      const reportId: string = started.structuredContent.report_id;
+      const [run] = await watcher.get();
+      await run.waitForStepResult({ name: "save report" });
+
+      const approved = await approve(reportId, approver.token);
+      expect(approved.isError).toBeFalsy();
+      await env.DB.prepare(`update "member" set "role" = 'member' where "userId" = ?`).bind(approver.userId).run();
+
+      await run.waitForStatus("complete");
+      const after = await status({ report_id: reportId }, starter.token);
+      expect(after.structuredContent).toMatchObject({ status: "refused", finished: true });
+      expect(after.structuredContent.error).toContain("no longer an admin of the company, so it was not published");
+    } finally {
+      await watcher.dispose();
+    }
   });
 });

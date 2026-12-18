@@ -3,10 +3,10 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { CREATES } from "./order-tools";
 import { writeLimit } from "./rate-limit";
-import { FIRST_YEAR, monthRange, type ReportParams, reportSummarySchema } from "./report-shapes";
+import { type Decision, DECISION_EVENT, DECISION_TIMEOUT_TEXT, FIRST_YEAR, monthRange, type ReportParams, reportSummarySchema } from "./report-shapes";
 import { END_REPORT_SQL } from "./sales-report-workflow";
 import { envelopeOf, forTenant, type TenantContext } from "./tenant";
-import { READ_ONLY, safely, toolError } from "./tool-helpers";
+import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
 
 /**
  * The report tools (step 13, instruction 4). start_sales_report records a
@@ -124,7 +124,7 @@ function nextStep(s: Pick<StatusOutput, "status" | "current_step" | "error">): s
     case "running":
       return s.error ? "Start a new report with start_sales_report." : "Check again with get_report_status in a few seconds.";
     case "awaiting_approval":
-      return "The report is ready and waits for an admin of the company to approve or reject it.";
+      return `The report is ready. An admin of the company can approve or reject it with approve_report within ${DECISION_TIMEOUT_TEXT} of it being saved; after that it expires.`;
     case "published":
       return "The report is published.";
     case "rejected":
@@ -233,7 +233,7 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
       }
 
       // The run gets the tenant envelope (ids only) and the report; it reads the
-      // person's role and the company's tier from the database itself, at run time.
+      // person's role and the company's database from D1 itself, at run time.
       const params: ReportParams = { envelope: envelopeOf(ctx), reportId, year: reportYear };
       try {
         await env.SALES_REPORTS.create({ id: reportId, params });
@@ -255,6 +255,78 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
           },
         ],
         structuredContent: { report_id: reportId, year: reportYear, status: "running" as const },
+      };
+    },
+  );
+
+  server.registerTool(
+    "approve_report",
+    {
+      title: "Approve or reject a sales report",
+      description:
+        "Company admins only. Approves (publishes) or rejects a sales report that is ready and waiting for a decision " +
+        "(get_report_status shows it as awaiting_approval). An admin may decide on their own report. " +
+        "It answers at once; the report's background run then checks again that you are still an admin " +
+        "(and, to publish, that the person who started it is still in the company) before publishing. " +
+        "Call get_report_status afterwards to see the outcome. Read the report's summary with get_report_status before deciding.",
+      inputSchema: z
+        .object({
+          report_id: reportIdInput.describe("The report_id of the report to decide on."),
+          decision: z.enum(["approve", "reject"]).describe("approve publishes the report; reject ends it without publishing."),
+        })
+        .strict(),
+      outputSchema: z.object({
+        report_id: z.string(),
+        decision: z.enum(["approve", "reject"]),
+        sent: z.literal(true).describe("The decision was handed to the report's background run."),
+      }),
+      // It changes a report's status, which can't be undone, but it destroys no data.
+      // Sending the same decision again is refused once the report is decided, so repeating it changes nothing more.
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ report_id, decision }) => {
+      const limited = await writeLimit(ctx);
+      if (limited) return limited;
+      // The role was read from D1 on this request (the step 4 role), never from the token or an argument.
+      if (ctx.role !== "admin") return adminsOnly("approve or reject sales reports");
+
+      // The report must be in the caller's company: an admin can see every report there.
+      const read = await safely(() =>
+        forTenant(ctx, async (client) => (await client.query<ReportRow>(FIND_REPORT_SQL, [orgId, report_id, ctx.userId, true])).rows[0] ?? null, {
+          readOnly: true,
+        }),
+      );
+      if (!read.ok) return read.error;
+      if (!read.value) return toolError(`No report ${report_id} that you can see. Check the id with get_report_status.`);
+      const row = read.value;
+      if (row.status === "running") return toolError(`Report ${report_id} is still being built. Wait until get_report_status shows it as awaiting_approval.`);
+      if (row.status !== "awaiting_approval") {
+        return toolError(`Report ${report_id} is already ${row.status}, so there is nothing to decide. Nothing was changed.`);
+      }
+
+      // The payload comes from the verified context, never from input. The run
+      // checks it again, and re-reads this admin's role right before publishing.
+      const payload: Decision = { decidedBy: ctx.userId, decision, requestId: ctx.requestId };
+      try {
+        const run = await env.SALES_REPORTS.get(row.report_id);
+        await run.sendEvent({ type: DECISION_EVENT, payload });
+      } catch (error) {
+        console.error(JSON.stringify({ event: "report_decision_error", orgId, reportId: row.report_id, message: String(error).slice(0, 200) }));
+        return toolError(
+          `The decision couldn't be delivered: the background run of report ${report_id} isn't waiting any more. ` +
+            "Check it with get_report_status; if it still shows awaiting_approval, start a new report.",
+        );
+      }
+
+      const verb = decision === "approve" ? "approval" : "rejection";
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `Your ${verb} of report ${report_id} was sent. The report's run checks your role once more, then ${decision === "approve" ? "publishes" : "rejects"} it. Call get_report_status to see the outcome.`,
+          },
+        ],
+        structuredContent: { report_id: row.report_id, decision, sent: true as const },
       };
     },
   );

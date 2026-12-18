@@ -9,8 +9,8 @@
 import { introspectWorkflowInstance } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { type MonthTotals, mergeMonths, readStepName } from "../src/report-shapes";
-import { STARTER_GONE } from "../src/sales-report-workflow";
+import { DECISION_EVENT, type MonthTotals, mergeMonths, readStepName } from "../src/report-shapes";
+import { DECIDER_NOT_ADMIN, STARTER_GONE, STARTER_GONE_BEFORE_PUBLISH } from "../src/sales-report-workflow";
 import { seedSales } from "./fixture";
 import { companyOf, signUp } from "./oauth";
 import { asDedicatedOwnerFor, asOwnerFor } from "./test-env";
@@ -28,6 +28,7 @@ interface ReportRow {
   months_read: number;
   summary: Record<string, unknown> | null;
   reason: string | null;
+  decided_by: string | null;
 }
 
 async function newCompany(name: string, where: "shared" | "dedicated" = "shared"): Promise<Company> {
@@ -52,7 +53,7 @@ async function recordReport(company: Company, year = 2026, createdBy = company.u
 async function reportOf(company: Company, reportId: string): Promise<ReportRow> {
   let row: ReportRow | undefined;
   await company.owner(company.orgId, async (client) => {
-    row = (await client.query<ReportRow>(`select status, months_read, summary, reason from sales_reports where report_id = $1`, [reportId])).rows[0];
+    row = (await client.query<ReportRow>(`select status, months_read, summary, reason, decided_by from sales_reports where report_id = $1`, [reportId])).rows[0];
   });
   return row!;
 }
@@ -66,6 +67,9 @@ const paramsFor = (company: Company, reportId: string, year = 2026, userId = com
 /**
  * Starts a run and waits for it to end. `prepare` can change the run first
  * (make a step fail, skip retry delays); `during` runs while it is going.
+ * `decision` is the event the run gets while it waits: by default the
+ * starter (an admin of their own company) approves; "timeout" makes the wait
+ * time out at once, as if 3 days passed.
  */
 async function runReport(
   company: Company,
@@ -76,11 +80,17 @@ async function runReport(
     during?: (instance: Awaited<ReturnType<typeof introspectWorkflowInstance>>) => Promise<void>;
     expect?: "complete" | "errored";
     instanceId?: string;
+    decision?: Record<string, unknown> | "timeout";
   } = {},
 ) {
   const instanceId = options.instanceId ?? reportId;
   const instance = await introspectWorkflowInstance(env.SALES_REPORTS, instanceId);
   try {
+    const decision = options.decision ?? { decidedBy: company.userId, decision: "approve", requestId: `req_decide_${reportId}` };
+    await instance.modify(async (m) => {
+      if (decision === "timeout") await m.forceEventTimeout({ name: "wait for decision" });
+      else await m.mockEvent({ type: DECISION_EVENT, payload: decision });
+    });
     if (options.prepare) await instance.modify(options.prepare);
     await env.SALES_REPORTS.create({ id: instanceId, params: options.params ?? paramsFor(company, reportId) });
     if (options.during) await options.during(instance);
@@ -155,10 +165,10 @@ describe("the sales report Workflow", () => {
   it("reads the year month by month and saves the summary in the report's row", async () => {
     const reportId = await recordReport(shop);
     const output = await runReport(shop, reportId);
-    expect(output).toEqual({ reportId, status: "awaiting_approval" });
+    expect(output).toEqual({ reportId, status: "published" });
 
     const row = await reportOf(shop, reportId);
-    expect(row.status).toBe("awaiting_approval");
+    expect(row.status).toBe("published");
     expect(row.months_read).toBe(12);
     expect(row.reason).toBeNull();
     expect(row.summary).toMatchObject(EXPECTED);
@@ -173,7 +183,7 @@ describe("the sales report Workflow", () => {
     const reportId = await recordReport(enterprise);
     await runReport(enterprise, reportId);
     const row = await reportOf(enterprise, reportId);
-    expect(row.status).toBe("awaiting_approval");
+    expect(row.status).toBe("published");
     expect(row.summary).toMatchObject(EXPECTED);
   });
 
@@ -188,11 +198,12 @@ describe("the sales report Workflow", () => {
     const reportId = await recordReport(shop, 2019);
     await runReport(shop, reportId, { params: paramsFor(shop, reportId, 2019) });
     const row = await reportOf(shop, reportId);
-    expect(row.status).toBe("awaiting_approval");
+    expect(row.status).toBe("published");
     expect(row.summary).toMatchObject({ revenue: 0, orders: 0, topProducts: [], topCustomers: [] });
   });
 
-  it("retries a step that fails once and still saves exactly one report", async () => {
+  // One or two whole runs, with a retry delay: longer than the 30-second default.
+  it("retries a step that fails once and still saves exactly one report", { timeout: 90_000 }, async () => {
     const reportId = await recordReport(shop);
     await runReport(shop, reportId, {
       prepare: async (m) => {
@@ -201,7 +212,7 @@ describe("the sales report Workflow", () => {
       },
     });
     const row = await reportOf(shop, reportId);
-    expect(row.status).toBe("awaiting_approval");
+    expect(row.status).toBe("published");
     expect(row.summary).toMatchObject(EXPECTED);
     let rows = 0;
     await shop.owner(shop.orgId, async (client) => {
@@ -228,7 +239,8 @@ describe("the sales report Workflow", () => {
     expect(row.summary).toBeNull();
   });
 
-  it("a second run for a report that is already saved changes nothing", async () => {
+  // One or two whole runs, with a retry delay: longer than the 30-second default.
+  it("a second run for a report that is already saved changes nothing", { timeout: 90_000 }, async () => {
     const reportId = await recordReport(shop);
     await runReport(shop, reportId);
     const before = await reportOf(shop, reportId);
@@ -287,5 +299,135 @@ describe("the sales report Workflow", () => {
     const reportId = await recordReport(shop);
     await runReport(shop, reportId, { params: { reportId, year: "2026" }, expect: "errored" });
     expect(await reportOf(shop, reportId)).toMatchObject({ status: "running", months_read: 0 });
+  });
+});
+
+describe("the sales report Workflow: waiting for a decision and publishing", () => {
+  let company: Company;
+  /** A second admin and a plain member in the same company. */
+  let otherAdmin = "";
+  let member = "";
+
+  /** Puts a newly signed-up person into the company with a role. */
+  async function join(name: string, role: "admin" | "member") {
+    const person = await signUp(name);
+    await env.DB.prepare(`delete from "member" where "userId" = ?`).bind(person.userId).run();
+    await env.DB.prepare(`insert into "member" ("id", "organizationId", "userId", "role", "createdAt") values (?, ?, ?, ?, ?)`)
+      .bind(crypto.randomUUID(), company.orgId, person.userId, role, Date.now())
+      .run();
+    return person.userId;
+  }
+
+  const setRole = (userId: string, role: "admin" | "member") =>
+    env.DB.prepare(`update "member" set "role" = ? where "userId" = ? and "organizationId" = ?`).bind(role, userId, company.orgId).run();
+  const decisionBy = (decidedBy: string, decision: "approve" | "reject" = "approve") => ({ decidedBy, decision, requestId: `req_${crypto.randomUUID()}` });
+
+  beforeAll(async () => {
+    company = await newCompany("report-decisions");
+    otherAdmin = await join("report-other-admin", "admin");
+    member = await join("report-plain-member", "member");
+  });
+
+  it("publishes when an admin approves, and records who decided", async () => {
+    const reportId = await recordReport(company);
+    const output = await runReport(company, reportId, { decision: decisionBy(otherAdmin) });
+    expect(output?.status).toBe("published");
+    expect(await reportOf(company, reportId)).toMatchObject({ status: "published", decided_by: otherAdmin, reason: null });
+  });
+
+  it("lets an admin approve their own report", async () => {
+    const reportId = await recordReport(company);
+    await runReport(company, reportId, { decision: decisionBy(company.userId) });
+    expect(await reportOf(company, reportId)).toMatchObject({ status: "published", decided_by: company.userId });
+  });
+
+  it("ends as rejected when an admin rejects, keeping the summary", async () => {
+    const reportId = await recordReport(company);
+    const output = await runReport(company, reportId, { decision: decisionBy(otherAdmin, "reject") });
+    expect(output?.status).toBe("rejected");
+    const row = await reportOf(company, reportId);
+    expect(row).toMatchObject({ status: "rejected", decided_by: otherAdmin });
+    expect(row.summary).toMatchObject({ revenue: 4000 });
+  });
+
+  it("expires when no decision comes in time, and says what to do", async () => {
+    const reportId = await recordReport(company);
+    const output = await runReport(company, reportId, { decision: "timeout" });
+    expect(output?.status).toBe("expired");
+    const row = await reportOf(company, reportId);
+    expect(row.status).toBe("expired");
+    expect(row.reason).toContain("within 3 days");
+    expect(row.decided_by).toBeNull();
+  });
+
+  it("refuses to publish when the decision comes from someone who isn't an admin", async () => {
+    const reportId = await recordReport(company);
+    const output = await runReport(company, reportId, { decision: decisionBy(member) });
+    expect(output?.status).toBe("refused");
+    expect(await reportOf(company, reportId)).toMatchObject({ status: "refused", reason: DECIDER_NOT_ADMIN, decided_by: null });
+  });
+
+  it("refuses a decision event that isn't valid", async () => {
+    const reportId = await recordReport(company);
+    const output = await runReport(company, reportId, { decision: { decidedBy: otherAdmin, decision: "maybe" } });
+    expect(output?.status).toBe("refused");
+    expect((await reportOf(company, reportId)).status).toBe("refused");
+  });
+
+  // A whole run (12 months) plus a 10-second retry delay: longer than the 30-second default.
+  it("does not publish when the approver is demoted between approval and publish", { timeout: 90_000 }, async () => {
+    const approver = await join("report-demoted-admin", "admin");
+    const reportId = await recordReport(company);
+    const output = await runReport(company, reportId, {
+      decision: decisionBy(approver),
+      // The approval is in (the event), and the publish step's first try fails, so it is
+      // tried again 10 seconds later: the approver is demoted in between.
+      prepare: async (m) => {
+        await m.mockStepError({ name: "publish" }, new Error("Neon timeout"), 1);
+      },
+      during: async (instance) => {
+        await instance.waitForStepResult({ name: "save report" });
+        await setRole(approver, "member");
+      },
+    });
+    expect(output?.status).toBe("refused");
+    expect(await reportOf(company, reportId)).toMatchObject({ status: "refused", reason: DECIDER_NOT_ADMIN, decided_by: null });
+  });
+
+  // A whole run (12 months) plus a 10-second retry delay: longer than the 30-second default.
+  it("does not publish when the starter left the company before the publish step", { timeout: 90_000 }, async () => {
+    const starter = await join("report-leaving-starter", "member");
+    const reportId = await recordReport(company, 2026, starter);
+    const output = await runReport(company, reportId, {
+      params: paramsFor(company, reportId, 2026, starter),
+      decision: decisionBy(otherAdmin),
+      prepare: async (m) => {
+        await m.mockStepError({ name: "publish" }, new Error("Neon timeout"), 1);
+      },
+      during: async (instance) => {
+        await instance.waitForStepResult({ name: "save report" });
+        await env.DB.prepare(`delete from "member" where "userId" = ?`).bind(starter).run();
+      },
+    });
+    expect(output?.status).toBe("refused");
+    expect(await reportOf(company, reportId)).toMatchObject({ status: "refused", reason: STARTER_GONE_BEFORE_PUBLISH, decided_by: null });
+  });
+
+  // A whole run (12 months) plus a 10-second retry delay: longer than the 30-second default.
+  it("still lets an admin reject the report of someone who has left", { timeout: 90_000 }, async () => {
+    const starter = await join("report-left-starter", "member");
+    const reportId = await recordReport(company, 2026, starter);
+    const output = await runReport(company, reportId, {
+      params: paramsFor(company, reportId, 2026, starter),
+      decision: decisionBy(otherAdmin, "reject"),
+      prepare: async (m) => {
+        await m.mockStepError({ name: "reject" }, new Error("Neon timeout"), 1);
+      },
+      during: async (instance) => {
+        await instance.waitForStepResult({ name: "save report" });
+        await env.DB.prepare(`delete from "member" where "userId" = ?`).bind(starter).run();
+      },
+    });
+    expect(output?.status).toBe("rejected");
   });
 });

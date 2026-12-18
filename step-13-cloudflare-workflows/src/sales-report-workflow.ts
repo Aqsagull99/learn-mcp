@@ -1,6 +1,11 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type WorkflowStepConfig } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import {
+  type Decision,
+  DECISION_EVENT,
+  DECISION_TIMEOUT,
+  DECISION_TIMEOUT_TEXT,
+  decisionSchema,
   type MonthTotals,
   mergeMonths,
   monthRange,
@@ -39,8 +44,14 @@ import { forTenant, resolveBackgroundTenant } from "./tenant";
  *      same input gives the same summary) and writes it with
  *      "where status = 'running'", keyed by (org_id, report_id): one row,
  *      updated once; a repeat finds the status already moved on and changes nothing.
- *   4. "mark refused" / "mark failed": also guarded by "where status = 'running'".
- * Instruction 5 adds the wait for an admin's decision and the publish step.
+ *   4. "wait for decision" (step.waitForEvent, 3 days): not a step that runs
+ *      code; the run sleeps until approve_report sends the decision event.
+ *   5. "publish" or "reject": re-checks the decider's admin role (and, to
+ *      publish, the starter's membership) in D1, then writes with
+ *      "where status = 'awaiting_approval'", so a repeat changes nothing.
+ *   6. "mark refused" / "mark expired" / "mark failed": guarded by
+ *      "where status in ('running', 'awaiting_approval')": a decided report
+ *      is never changed, and a repeat changes nothing.
  *
  * Tenancy: the run is started with the tenant envelope (company, user,
  * request ids, nothing else). Every step turns it back into a context with
@@ -114,10 +125,23 @@ export const SAVE_REPORT_SQL = `
   where org_id = $1 and report_id = $2::uuid and status = 'running'
   returning status`;
 
-/** Ends a running report as refused or failed, with a reason. $1 company, $2 report, $3 status, $4 reason. */
+/**
+ * Ends a report that is still running or waiting for a decision, as refused,
+ * expired or failed, with a reason. A decided report is never changed.
+ * $1 company, $2 report, $3 status, $4 reason.
+ */
 export const END_REPORT_SQL = `
   update sales_reports set status = $3, reason = $4
-  where org_id = $1 and report_id = $2::uuid and status = 'running'`;
+  where org_id = $1 and report_id = $2::uuid and status in ('running', 'awaiting_approval')`;
+
+/**
+ * Publishes or rejects a waiting report, once. $1 company, $2 report,
+ * $3 'published' or 'rejected', $4 the admin who decided.
+ */
+export const DECIDE_REPORT_SQL = `
+  update sales_reports set status = $3, decided_by = $4, decided_at = now()
+  where org_id = $1 and report_id = $2::uuid and status = 'awaiting_approval'
+  returning status`;
 
 /** Logs only ids and codes: never rows, names or amounts (book lesson 19.10). */
 function log(event: string, params: ReportParams, fields: Record<string, unknown> = {}) {
@@ -210,8 +234,42 @@ async function saveReport(db: D1Database, params: ReportParams, months: MonthTot
   return { ok: true, status };
 }
 
-/** Ends a running report as refused or failed, with a reason the user can act on. */
-async function endReport(db: D1Database, params: ReportParams, status: "refused" | "failed", reason: string): Promise<{ status: string }> {
+/** The reason when the approving admin is no longer an admin of the company. */
+export const DECIDER_NOT_ADMIN = "The admin who decided on this report is no longer an admin of the company, so it was not published. Ask a current admin to look at a new report.";
+/** The reason when the starter left the company between saving and publishing. */
+export const STARTER_GONE_BEFORE_PUBLISH = "The person who started this report is no longer a member of the company, so it was not published.";
+
+/**
+ * The publish (or reject) step. Right before writing, it reads from D1, now:
+ *   - the decider's current role: they must still be an admin of this company
+ *     (they were when approve_report sent the event, but that may be days ago);
+ *   - for publishing, the starter's membership: a report of someone who has
+ *     left isn't published.
+ * If either right is gone, the report ends as refused with the reason, and
+ * nothing is published. Idempotent: the write is guarded by
+ * "where status = 'awaiting_approval'", so a repeat changes nothing.
+ */
+async function decide(db: D1Database, params: ReportParams, decision: Decision): Promise<Checked<{ status: string }>> {
+  const decider = await resolveBackgroundTenant(db, { ...params.envelope, userId: decision.decidedBy, requestId: decision.requestId });
+  if (decider.authority.role !== "admin") return { ok: false, reason: DECIDER_NOT_ADMIN, record: true };
+  if (decision.decision === "approve") {
+    const starter = await resolveBackgroundTenant(db, params.envelope);
+    if (!starter.authority.member) return { ok: false, reason: STARTER_GONE_BEFORE_PUBLISH, record: true };
+  }
+
+  const { ctx } = decider;
+  const newStatus = decision.decision === "approve" ? "published" : "rejected";
+  const status = await forTenant(ctx, async (client) => {
+    const done = await client.query<{ status: string }>(DECIDE_REPORT_SQL, [ctx.orgId, params.reportId, newStatus, decision.decidedBy]);
+    if (done.rows.length > 0) return done.rows[0].status;
+    // Already decided by an earlier try, or stopped meanwhile: report what it is now.
+    return (await client.query<{ status: string }>(REPORT_SQL, [ctx.orgId, params.reportId])).rows[0]?.status ?? "missing";
+  });
+  return { ok: true, status };
+}
+
+/** Ends a report that is still running or waiting as refused, expired or failed, with a reason the user can act on. */
+async function endReport(db: D1Database, params: ReportParams, status: "refused" | "failed" | "expired", reason: string): Promise<{ status: string }> {
   // The person may be gone, but the report's row is in the company's database: route by the company's tier now.
   const { ctx } = await resolveBackgroundTenant(db, params.envelope);
   await forTenant(ctx, (client) => client.query(END_REPORT_SQL, [ctx.orgId, params.reportId, status, reason.slice(0, 500)]));
@@ -253,7 +311,36 @@ export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
       const saved = await step.do(current, STEP_CONFIG, () => saveReport(db, params, months));
       if (!saved.ok) return await refuse(saved);
       log("report_saved", params, { status: saved.status });
-      return { reportId: params.reportId, status: saved.status };
+      // Stopped meanwhile (or already decided by an earlier run): nothing to wait for.
+      if (saved.status !== "awaiting_approval") return { reportId: params.reportId, status: saved.status };
+
+      // Wait for an admin's decision. While waiting, the instance is "waiting":
+      // it holds no CPU and no memory, doesn't count toward the concurrent-run
+      // limit, and survives redeploys. approve_report wakes it with sendEvent.
+      // An event sent before this line is reached is kept until it is.
+      current = "wait for decision";
+      let decisionEvent: { payload: unknown };
+      try {
+        decisionEvent = await step.waitForEvent<Decision>(current, { type: DECISION_EVENT, timeout: DECISION_TIMEOUT });
+      } catch {
+        // waitForEvent throws when the timeout passes with no event.
+        log("report_expired", params);
+        await step.do("mark expired", STEP_CONFIG, () =>
+          endReport(db, params, "expired", `No admin approved or rejected this report within ${DECISION_TIMEOUT_TEXT}. Start a new report if it is still needed.`),
+        );
+        return { reportId: params.reportId, status: "expired" };
+      }
+
+      // The type above is only a promise: only approve_report sends this event, but the payload is still checked before it is trusted.
+      const decision = decisionSchema.safeParse(decisionEvent.payload);
+      if (!decision.success) return await refuse({ reason: "The decision sent for this report wasn't valid, so it was stopped. Start a new report.", record: true });
+
+      // The last, consequential step: authority is checked again inside it, right before the write.
+      current = decision.data.decision === "approve" ? "publish" : "reject";
+      const decided = await step.do(current, STEP_CONFIG, () => decide(db, params, decision.data));
+      if (!decided.ok) return await refuse(decided);
+      log("report_decided", params, { status: decided.status });
+      return { reportId: params.reportId, status: decided.status };
     } catch (error) {
       // A step that still failed after its retries. Record it in plain words,
       // so get_report_status can say what went wrong and what to do next.
