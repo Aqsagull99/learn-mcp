@@ -210,3 +210,13 @@ Neon's Free plan allows 10 branches per project. On 2026-12-18 the first project
 - `npx cf d1 create --name <name> --primary-location-hint apac`, `npx cf kv namespaces create --title <name>` and `npx cf queues create --queue-name <name>`: this step's own D1 database, KV namespace and queues.
 - The Neon API (`https://console.neon.tech/api/v2`): `POST /projects` makes a project (it needs the organization id), `POST /projects/<id>/branches` a branch with its compute, `POST .../branches/<id>/databases` a database, and `GET .../connection_uri` a connection string.
 - `npm run migrate:local`, then `npm run migrate:remote`: apply the D1 sign-in migrations, first to the local copy, then to the real database.
+
+## Practice questions
+
+Practice: 1 C, 2 B, 3 A, 4 D, 5 B, 6 B, 7 A, 8 C, 9 D, 10 C, 11 C, 12 A, 13 D, 14 B, 15 D
+
+## Reflection
+
+What I learned: I learned how Cloudflare Workflows provide durable execution through named steps, saved results, retries and event-based waiting. I also learned to make Workflow steps idempotent, pass a trusted tenant envelope, enforce tenant isolation, and re-check user permissions before publishing important results.
+What was hard and how I got past it: The challenging part was coordinating twelve monthly report steps, retries, approval events and tenant security. The full test suite also needed longer timeouts, and the Neon Free plan's branch limit required a separate Neon project. I addressed these issues by adjusting test timeouts, creating isolated resources for Step 13, and running the tests again. The notes record that all 353 tests passed.
+What I will learn next: I will learn MCP Tasks in Step 14, which are backed by the Step 13 Workflow, and understand how task-based execution differs from Queues and Workflows. I also want to improve my understanding of long-running job reliability, idempotency, retries and failure recovery.
