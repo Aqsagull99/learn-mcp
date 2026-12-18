@@ -13,6 +13,7 @@ import { acceptInvitation, InvitationError } from "./members";
 import { registerOrderTools } from "./order-tools";
 import { acceptInvitationPage, consentPage, selectCompanyPage, signInPage } from "./pages";
 import { registerPolicyTools } from "./policy-tools";
+import { registerReportTools } from "./report-tools";
 import { registerSalesTools } from "./sales-tools";
 import { registerSkills } from "./skills";
 import { resolveTenant, type TenantContext, TenantError } from "./tenant";
@@ -46,6 +47,8 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   // Bulk order imports (step 12): the tool queues the orders; the queue consumer writes them in the background.
   registerImportTools(server, ctx);
   registerImportStatusTool(server, ctx);
+  // Yearly sales reports (step 13): the tool starts a Workflow run; the run builds the report in the background.
+  registerReportTools(server, ctx);
   // Search by meaning (step 8): the company's policies and product descriptions, with pgvector.
   registerPolicyTools(server, ctx);
   // Company settings (Neon, cached in KV) and members (Better Auth's tables in D1).

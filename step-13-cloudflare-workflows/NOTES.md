@@ -97,6 +97,38 @@ Neon's Free plan allows 10 branches per project. On 2026-12-18 the first project
    - **Other test suites updated:** `sales_reports` is in the data matrix (now 17 company tables), the run's reads are in the query check, and 0014 is in the isolation test's list.
    - **Result:** these 4 files pass, **41 of 41 tests** in about 7 minutes. The log shows "uncaught exception ... Neon timeout" and "... NonRetryableError": those are the errors the tests cause on purpose (the mocked failing step and the bad params), not failures.
 
+6. **Added `start_sales_report` and `get_report_status` (2026-12-18), in `src/report-tools.ts`.**
+   - **`start_sales_report({ year? })`:**
+     - Any member can start a report. The year defaults to the current UTC year, and a year that hasn't started is refused.
+     - Order of work: the write rate limit; then, in one `forTenant` transaction, a check that the person has fewer than 3 reports running and the insert of the `running` row; then `env.SALES_REPORTS.create({ id: reportId, params: { envelope: envelopeOf(ctx), reportId, year } })`.
+     - It answers at once with the `report_id`, while the Workflow builds the report in the background.
+     - If the run can't be created, the row is marked `failed` with a reason.
+     - Annotations: not read-only, not destructive (it only adds), not idempotent (two calls start two reports), not open-world.
+   - **`get_report_status({ report_id? })`:**
+     - It reads the report's row in a read-only `forTenant` transaction. The SQL lets the caller see a report only if they started it or are an admin, with the role read from D1 on this request. With no id, it shows the caller's own latest report.
+     - An unknown id, another company's report, and another member's report all get the same "No report … that you can see" answer.
+     - It returns the status, `current_step` (for example `read 2026-03`, then `save report`, then `wait for decision`), `months_read`, `error` with a `next_step`, and the summary once saved. The text gives the revenue, the best month and the top products and customers.
+     - While the row says `running`, it also asks the run itself (`env.SALES_REPORTS.get(id).status()`), so a run that errored without updating the row shows as stopped, with what to do next. It only does this after the row proved the report is in the caller's company.
+     - Annotations: read-only.
+   - **Tenancy:** the Workflow's params are the step 7 tenant envelope (ids only). Every step and every tool query goes through the tenant router (`resolveBackgroundTenant` and `forTenant`), and every report query filters by `org_id = $1` itself.
+   - **Tests:**
+     - A new `test/report-tools.test.ts`:
+       - the tool answers with an id and the run, watched with `introspectWorkflow`, builds the report the status tool then shows;
+       - the default year, and a future year refused;
+       - the 4th running report refused;
+       - an extra `org_id` argument refused;
+       - running and failed states with their next step;
+       - the latest report;
+       - an admin sees a member's report but another member doesn't (the same answer as an unknown id);
+       - an admin's "latest" is their own;
+       - another company's id is not found;
+       - an errored run is shown as stopped;
+       - a bad id is refused;
+       - the annotations.
+     - Both tools were added to the data matrix, the cross-tenant suite (the other company's report, by id, reads like an unknown id), the tenant-context suite and the rate-limit suite.
+     - The report queries are in the query check, with a report seeded in another company so a missing filter would show.
+   - **Result:** the 6 changed test files passed 60 of 61 tests at first. The errored-run test failed because it asked for the run's status after the test watcher was disposed, and disposing clears the run's local state. With the status read before the watcher is disposed, that test passes, and `tsc` passes.
+
 ## Commands I learned
 
 - `npx cf auth activate <profile> .`: bind a Cloudflare login profile to this folder, so every `cf` command here uses that account.

@@ -43,6 +43,9 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   // Bulk import (step 12): the company comes from the token, never from the CSV or an argument.
   bulk_import_orders: { csv: "order_ref,order_date,customer,product,quantity,unit_price\nA-1,2026-01-05,Shop A,Green Tea,1," },
   get_import_status: {},
+  // Sales reports (step 13): the run gets the envelope built from the token, never an argument.
+  start_sales_report: { year: 2026 },
+  get_report_status: {},
 };
 
 /** Words a tool input must never use: the company and the person come only from the token. */

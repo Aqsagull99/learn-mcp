@@ -70,6 +70,7 @@ const WRITE_CALLS: Record<string, Record<string, unknown>> = {
   clear_draft: {},
   submit_draft: {},
   bulk_import_orders: { csv: "order_ref,order_date,customer,product,quantity,unit_price\nA-1,2026-01-05,Shop A,Green Tea,1," },
+  start_sales_report: { year: 2026 },
 };
 
 describe("the write limit through MCP", () => {

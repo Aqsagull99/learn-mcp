@@ -68,11 +68,20 @@ async function seedMarked(asOwner: Owner, orgId: string, m: string) {
     await client.query(`insert into import_rows (org_id, import_id, row_no, order_ref, outcome, reason) values ($1, $2, 2, $3, 'failed', $4)`, [
       orgId, importId, `${m} ref`, `row 2: ${m} failure`,
     ]);
+    // A sales report (step 13) with the marker in its reason.
+    const reportId = crypto.randomUUID();
+    reportIds.set(orgId, reportId);
+    await client.query(
+      `insert into sales_reports (org_id, report_id, created_by, year, status, months_read, reason) values ($1, $2, 'test', 2026, 'failed', 3, $3)`,
+      [orgId, reportId, `${m} reason`],
+    );
   });
 }
 
 /** Each company's seeded import id, by company. */
 const importIds = new Map<string, string>();
+/** Each company's seeded sales report id, by company. */
+const reportIds = new Map<string, string>();
 
 interface Company {
   name: "A" | "B";
@@ -198,6 +207,10 @@ function attemptsOn(victim: Company): Record<string, Record<string, unknown>[]> 
     bulk_import_orders: [{ csv: `order_ref,order_date,customer,product,quantity,unit_price\nX-1,2026-03-03,${m} customer,${m} product,1,` }],
     // The other company's import, by its id: "no import", the same as for an id that doesn't exist.
     get_import_status: [{}, { import_id: importIds.get(victim.orgId) }],
+    // Sales reports (step 13): the actor's own report reads only its own company's sales;
+    // the other company's report, by its id, reads like an id that doesn't exist.
+    start_sales_report: [{ year: 2026 }],
+    get_report_status: [{}, { report_id: reportIds.get(victim.orgId) }],
   };
 }
 

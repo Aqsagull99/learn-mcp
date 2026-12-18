@@ -315,6 +315,9 @@ const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
   bulk_import_orders: [{ csv: `order_ref,order_date,customer,product,quantity,unit_price\nM-1,2026-03-03,${MARKER} customer,${MARKER} product,1,` }],
   // The actor's own latest import, then the victim's import by its id: "no import", like any unknown id.
   get_import_status: [{}, { import_id: VICTIM_IMPORT_ID }],
+  // Sales reports (step 13): the actor's own report of its own sales, then the victim's report by its id.
+  start_sales_report: [{ year: 2026 }],
+  get_report_status: [{}, { report_id: VICTIM_REPORT_ID }],
 };
 
 describe("data matrix: the tools", () => {

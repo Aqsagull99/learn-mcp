@@ -20,6 +20,7 @@ import * as orderTools from "../src/order-tools";
 import * as policyTools from "../src/policy-tools";
 import { testEmbed, TEST_MODEL, toVectorLiteral } from "../scripts/retrieval-lib.mjs";
 import { COMPARISONS, QUESTIONS } from "../src/questions";
+import * as reportTools from "../src/report-tools";
 import * as salesReport from "../src/sales-report-workflow";
 import * as salesTools from "../src/sales-tools";
 import * as settings from "../src/settings";
@@ -65,6 +66,9 @@ const CHECKED: Record<string, { sql: string; values: unknown[] }> = {
   MONTH_CUSTOMERS_SQL: { sql: salesReport.MONTH_CUSTOMERS_SQL, values: [EMPTY, "2000-01-01", "2100-01-01"] },
   PRODUCT_NAMES_SQL: { sql: salesReport.PRODUCT_NAMES_SQL, values: [EMPTY, [1, 2, 3, 4]] },
   CUSTOMER_NAMES_SQL: { sql: salesReport.CUSTOMER_NAMES_SQL, values: [EMPTY, [1, 2]] },
+  // The report tools (step 13): the person "test" started a report in another company, and the caller is an admin.
+  RUNNING_REPORTS_SQL: { sql: reportTools.RUNNING_REPORTS_SQL, values: [EMPTY, "test"] },
+  FIND_REPORT_SQL: { sql: reportTools.FIND_REPORT_SQL, values: [EMPTY, null, "test", true] },
 };
 
 /** Queries this check doesn't run, and why that's safe. */
@@ -81,6 +85,7 @@ const EXEMPT: Record<string, string> = {
   REPORT_PROGRESS_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
   SAVE_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
   END_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
+  INSERT_REPORT_SQL: "writes one row with org_id = $1; WITH CHECK refuses any other company",
 };
 
 /** True when a result holds nothing: no rows, or only zeros, nulls and empty text. */
@@ -94,6 +99,10 @@ beforeAll(async () => {
   // Policies and embedded product descriptions too, so a search without its filter would find them.
   await loadPolicySet(other, "shared");
   await describeProducts(other, { 1: "Green tea leaves for a light, fresh cup", 3: "Salted potato crisps, a crunchy snack" });
+  // A running sales report (step 13) started by "test", so a report query without its filter would find it.
+  await withClient(ownerUrl, (client) =>
+    client.query(`insert into sales_reports (org_id, report_id, created_by, year) values ($1, $2, 'test', 2026)`, [other, crypto.randomUUID()]),
+  );
 });
 
 describe("query check: every tool query filters by company on its own", () => {
@@ -124,6 +133,7 @@ describe("query check: every tool query filters by company on its own", () => {
       ...Object.keys(settings),
       ...Object.keys(policyTools),
       ...Object.keys(salesReport),
+      ...Object.keys(reportTools),
     ].filter((name) => name.endsWith("_SQL"));
     const unlisted = exported.filter((name) => !(name in CHECKED) && !(name in EXEMPT));
     expect(unlisted).toEqual([]);
