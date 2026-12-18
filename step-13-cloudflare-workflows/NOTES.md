@@ -1,6 +1,6 @@
 # Step 13 notes: Cloudflare Workflows
 
-**Live MCP server:** not deployed yet (will be `https://learn-mcp-step-13.aqsa-gull-dev-ai99-210.workers.dev/mcp`)
+**Live MCP server:** `https://learn-mcp-step-13.aqsa-gull-dev-ai99-210.workers.dev/mcp`
 
 ## This step's own resources
 
@@ -9,7 +9,8 @@ Nothing that the Worker uses is shared with step 12, so step 12 stays live while
 | Resource | Name | Status |
 | --- | --- | --- |
 | Cloudflare account | the second, bootcamp-only account (`cf` profile `bootcamp-2`) | profile bound to this folder on 2026-12-18; `cf auth whoami` shows the account starting `2102326a` |
-| Worker | `learn-mcp-step-13` | not deployed yet |
+| Worker | `learn-mcp-step-13` at `https://learn-mcp-step-13.aqsa-gull-dev-ai99-210.workers.dev` | deployed 2026-12-18 to the second account (version `09521805`) |
+| Workflow | `learn-mcp-step-13-sales-report` (class `SalesReportWorkflow`, binding `SALES_REPORTS`) | created by the deploy on 2026-12-18 |
 | D1 (sign-in data) | `learn-mcp-step-13-auth` (id `d1eae085-2c17-4153-ab7c-be3ecb4afd1d`) | created 2026-12-18 in APAC; migrations `0001_auth` and `0002_tenants` applied locally, then remotely |
 | KV (settings cache) | `learn-mcp-step-13-settings` (id `d1321adb1fcf4bb5affa16d807024841`) | created 2026-12-18 |
 | Queues | `learn-mcp-step-13-order-imports` (id `c941d40f…`), `learn-mcp-step-13-order-imports-dlq` (id `45596af8…`) | created 2026-12-18 by Claude with my OK |
@@ -171,7 +172,39 @@ Neon's Free plan allows 10 branches per project. On 2026-12-18 the first project
      - With both fixed (those tests now get 90 seconds), the full suite gave **351 of 353**. The last 2 were also timeouts, so they got 90 seconds too, and `test/sales-report.test.ts` then passed **24 of 24**.
      - So all 353 tests pass. The full suite takes about 32 minutes.
 
+8. **Deployed (2026-12-18).**
+   - **Deploy:** as in step 12, Claude generated a new random `BETTER_AUTH_SECRET` into a temporary file outside the repo, deployed with `npm run deploy -- --secrets-file <file>` and deleted the file. The value was never shown.
+   - The deploy listed every binding, including `env.SALES_REPORTS` as a Workflow, and created the Workflow `learn-mcp-step-13-sales-report`.
+   - **Checks:**
+     - `/` answers "learn-mcp-step-13 is running".
+     - `/mcp` without a token answers 401.
+     - The protected-resource metadata answers 200.
+     - `npm run check:sign-up` gives 200 three times.
+     - `npx cf workflows list` shows the Workflow with no instances yet.
+   - **Demo data:** the `step-13` branch holds the demo company's sales, 26 orders in 2025 and 280 in 2026, so I test with the year 2026.
+   - **Signed up and seeded (2026-12-18):**
+     - I signed up again in both clients, and each `who_am_i` showed me as admin of my own company: Claude's company `NkWLZl0g7tr0PpXwHsmkwVp4A1hzEavs` and ChatGPT's company `FAAdP8CiLf4XtjDcTtKXKRdQ613kVBip`. Both were confirmed in the remote D1 with `npx cf d1 query`.
+     - Claude copied the demo sales into each (`npm run db:seed-mine -- <orgId> .secrets.db-prod`): 306 orders and 762 order lines.
+   - **Tested in Claude (2026-12-18):**
+     - I started two 2026 reports (`af7950d8…` and `45cfb3f2…`), then asked Claude to approve the first and reject the second.
+     - The first was `published` and the second `rejected`. The summary showed revenue 3,128,710.00 from 280 orders and 3,916 units, the best month August, and the top products and customers. Saved as `claude.png`.
+     - `npx cf workflows instances get` showed each run with:
+       - `check starter`, `read 2026-01` to `read 2026-12` and `save report`, each with 1 attempt (no step failed, so none was retried);
+       - `wait for decision` (a waitForEvent with no attempts);
+       - then `publish` or `reject`.
+       Both ended `complete`, with output `published` or `rejected`.
+     - While a run waited, `instances list` still showed it as `running`. The steps list shows the wait.
+   - **Tested in ChatGPT (2026-12-18):**
+     - I started a 2026 report (`681ea00e…`) and checked it until it showed `wait for decision`, 12 of 12 months and "Awaiting approval", with the same figures as in Claude.
+     - Then I approved it, and it was `published`. Saved as `chatgpt.png`.
+     - `npx cf workflows instances get` shows the run `complete` with output `published`: 16 entries (the 15 steps and the wait), every step on its first attempt, and `publish` last.
+
 ## Commands I learned
+
+- `npx cf workflows list`: the account's Workflows, with how many instances are queued, running, waiting, complete or errored.
+- `npx cf workflows instances list --workflow-name learn-mcp-step-13-sales-report`: every run of the report Workflow and its status. The instance id is the report id.
+- `npx cf workflows instances get <report_id> --workflow-name learn-mcp-step-13-sales-report`: one run's status, its steps with their attempts and outputs, and its error, if any. `--simple true` leaves out the steps.
+- `npx vitest run test/sales-report.test.ts -t "retries a step"`: proves that a failed step is retried (`mockStepError` makes "read 2026-03" fail once).
 
 - `npx cf auth activate <profile> .`: bind a Cloudflare login profile to this folder, so every `cf` command here uses that account.
 - `npx cf d1 create --name <name> --primary-location-hint apac`, `npx cf kv namespaces create --title <name>` and `npx cf queues create --queue-name <name>`: this step's own D1 database, KV namespace and queues.
