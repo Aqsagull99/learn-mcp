@@ -20,6 +20,8 @@ import { registerWidgets } from "./widgets";
 
 // The Durable Object class must be exported from the Worker's entry module.
 export { UserState } from "./user-state";
+// So is the Workflow class (step 13).
+export { SalesReportWorkflow } from "./sales-report-workflow";
 
 /**
  * Builds a fresh MCP server. The handler calls this once for every request,

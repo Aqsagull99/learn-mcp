@@ -21,6 +21,10 @@ export default defineConfig({
     // cloudflare:workers, so it needs no separate binding in env.
     exports: {
       UserState: exports.durableObject({ storage: "sqlite" }),
+      // The yearly sales report Workflow (step 13, src/sales-report-workflow.ts).
+      // Declaring the export creates the Workflow on deploy. The step number in
+      // the name keeps later steps, which copy this config, from sharing it.
+      SalesReportWorkflow: exports.workflow({ name: "learn-mcp-step-13-sales-report" }),
     },
     // Run the Worker next to its data: D1 is in APAC (Singapore) and Neon is in
     // aws:ap-southeast-1. Without this, a request from Claude's servers ran in
@@ -68,6 +72,14 @@ export default defineConfig({
       // The producer side: bulk_import_orders sends batches with
       // env.ORDER_IMPORTS.sendBatch(...), typed with the message schema in src/import-shapes.ts.
       ORDER_IMPORTS: bindings.queue<ImportMessage>({ name: "learn-mcp-step-13-order-imports" }),
+      // The report Workflow, as env.SALES_REPORTS: the tools create runs with
+      // env.SALES_REPORTS.create(...) and look them up with .get(id), and the
+      // tests reach it here to watch a run (introspectWorkflowInstance).
+      SALES_REPORTS: bindings.workflow({
+        name: "learn-mcp-step-13-sales-report",
+        worker: "learn-mcp-step-13",
+        exportName: "SalesReportWorkflow",
+      }),
 
       // The Worker's public origin. .dev.vars overrides it for local development.
       BETTER_AUTH_URL: bindings.text("https://learn-mcp-step-13.aqsa-gull-dev-ai99-210.workers.dev"),

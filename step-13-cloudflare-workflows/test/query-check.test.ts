@@ -20,6 +20,7 @@ import * as orderTools from "../src/order-tools";
 import * as policyTools from "../src/policy-tools";
 import { testEmbed, TEST_MODEL, toVectorLiteral } from "../scripts/retrieval-lib.mjs";
 import { COMPARISONS, QUESTIONS } from "../src/questions";
+import * as salesReport from "../src/sales-report-workflow";
 import * as salesTools from "../src/sales-tools";
 import * as settings from "../src/settings";
 import { parameterCount } from "../src/tool-helpers";
@@ -58,6 +59,12 @@ const CHECKED: Record<string, { sql: string; values: unknown[] }> = {
   PRODUCT_MODELS_SQL: { sql: policyTools.PRODUCT_MODELS_SQL, values: [EMPTY] },
   // Words the other company's products really contain, so only the filter keeps them out.
   SEARCH_PRODUCT_WORDS_SQL: { sql: policyTools.SEARCH_PRODUCT_WORDS_SQL, values: [EMPTY, "green tea crisps snack", 10] },
+  // The sales report Workflow (step 13): a whole year, and every id the other company could have.
+  MONTH_TOTALS_SQL: { sql: salesReport.MONTH_TOTALS_SQL, values: [EMPTY, "2000-01-01", "2100-01-01"] },
+  MONTH_PRODUCTS_SQL: { sql: salesReport.MONTH_PRODUCTS_SQL, values: [EMPTY, "2000-01-01", "2100-01-01"] },
+  MONTH_CUSTOMERS_SQL: { sql: salesReport.MONTH_CUSTOMERS_SQL, values: [EMPTY, "2000-01-01", "2100-01-01"] },
+  PRODUCT_NAMES_SQL: { sql: salesReport.PRODUCT_NAMES_SQL, values: [EMPTY, [1, 2, 3, 4]] },
+  CUSTOMER_NAMES_SQL: { sql: salesReport.CUSTOMER_NAMES_SQL, values: [EMPTY, [1, 2]] },
 };
 
 /** Queries this check doesn't run, and why that's safe. */
@@ -70,6 +77,10 @@ const EXEMPT: Record<string, string> = {
   DELETE_DOCUMENT_SQL: "deletes only where org_id = $1 (and USING hides other companies' rows); test/policy-search.test.ts checks another company's document survives",
   INSERT_DOCUMENT_SQL: "writes one row with org_id = $1; WITH CHECK refuses any other company",
   INSERT_PASSAGES_SQL: "writes rows with org_id = $1; WITH CHECK and the (org_id, document_id) foreign key refuse another company's document",
+  REPORT_SQL: "reads one report by its full key (org_id = $1 and report_id = $2); test/sales-report.test.ts checks another company's id finds nothing",
+  REPORT_PROGRESS_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
+  SAVE_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
+  END_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
 };
 
 /** True when a result holds nothing: no rows, or only zeros, nulls and empty text. */
@@ -107,7 +118,13 @@ describe("query check: every tool query filters by company on its own", () => {
   });
 
   it("checks or exempts every query the tools export", () => {
-    const exported = [...Object.keys(salesTools), ...Object.keys(orderTools), ...Object.keys(settings), ...Object.keys(policyTools)].filter((name) => name.endsWith("_SQL"));
+    const exported = [
+      ...Object.keys(salesTools),
+      ...Object.keys(orderTools),
+      ...Object.keys(settings),
+      ...Object.keys(policyTools),
+      ...Object.keys(salesReport),
+    ].filter((name) => name.endsWith("_SQL"));
     const unlisted = exported.filter((name) => !(name in CHECKED) && !(name in EXEMPT));
     expect(unlisted).toEqual([]);
   });

@@ -72,6 +72,11 @@ async function seedMarked(orgId: string) {
     await client.query(`insert into import_rows (org_id, import_id, row_no, order_ref, outcome, order_id) values ($1, $2, 2, $3, 'imported', 1)`, [
       orgId, importId, `${m} ref`,
     ]);
+    // A saved sales report (step 13), with the marker in its summary.
+    await client.query(
+      `insert into sales_reports (org_id, report_id, created_by, year, status, months_read, summary) values ($1, $2, 'test', 2026, 'awaiting_approval', 12, $3::jsonb)`,
+      [orgId, VICTIM_REPORT_ID, JSON.stringify({ note: `${m} report` })],
+    );
   });
 }
 
@@ -135,8 +140,8 @@ describe("data matrix: the database", () => {
   it("finds the company tables to test", () => {
     // 5 business tables, the 5 tables of the spreadsheet's normalization (step 5),
     // company_settings (step 7), policy_documents and policy_passages (step 8), company_playbook (step 10),
-    // and imports and import_rows (step 12).
-    expect(tables).toHaveLength(16);
+    // imports and import_rows (step 12), and sales_reports (step 13).
+    expect(tables).toHaveLength(17);
   });
 
   it("has row-level security enabled and forced on every company table, checking reads and writes", async () => {
@@ -270,6 +275,8 @@ describe("data matrix: the database", () => {
 // Every tool, and the arguments that make it read as widely as it can.
 /** The victim company's import (step 12), so get_import_status can be aimed at it by id. */
 const VICTIM_IMPORT_ID = crypto.randomUUID();
+/** The victim company's sales report (step 13), so the report tools (instruction 4) can be aimed at it by id. */
+const VICTIM_REPORT_ID = crypto.randomUUID();
 
 const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
   who_am_i: [{}],

@@ -40,6 +40,63 @@ Neon's Free plan allows 10 branches per project. On 2026-12-18 the first project
 3. **Made the Hyperdrive configs (2026-12-18).** With my OK, Claude wrote the two git-ignored request files from the connector strings in `.secrets.db-prod` (caching disabled), ran `npx cf hyperdrive create --body ...` for each without printing the password, deleted the files, and put the new ids in `cloudflare.config.ts` in place of step 12's. `npm run typecheck` passes, and `npx cf deploy --dry-run` (uploads nothing) lists all bindings with step 13's own ids: KV, the import queue, D1, both Hyperdrive configs and the step 13 URL. Not deployed yet.
    - I asked whether the Neon API key should be changed after Claude used it. It is the same personal key as before, kept in the git-ignored `.secrets.neon-test`; its value was never printed, so I kept it.
 
+4. **Planned the report Workflow (2026-12-18, plan mode).** Claude read the Cloudflare Workflows docs. In short:
+   - **Durable execution:** the job is a list of named steps whose results are saved, so after a crash or redeploy the run carries on after the last finished step. `run()` is replayed, so code outside a step may run more than once, and every database call goes inside a step.
+   - **Steps:** the step name is the key of the saved result, so it must never change between runs (no `Date.now()` in it). A step's result must be plain data and at most 1 MiB.
+   - **Retries:** a failing step is retried (by default 5 times, starting 10 seconds apart), so each step must give the same result if it runs twice. `NonRetryableError` stops the retries.
+   - **`step.sleep`:** pauses the run for a set time, using no CPU.
+   - **`step.waitForEvent`:** pauses until `sendEvent` delivers an event of that type to that run. It throws on timeout (24 hours by default).
+   - **Free plan limits:** 10 ms of CPU per step (waiting for the database doesn't count), a 1 MiB result per step, and a run's state is kept for 3 days after it ends.
+
+   My decisions:
+   - Only the person who started a report and the company's admins can see it.
+   - An admin may approve their own report.
+   - The approval wait is 3 days, then the report is `expired`.
+   - `approve_report` takes `approve` or `reject`.
+
+   The plan:
+   - **Report table:** a `sales_reports` table in Neon (migration 0014, row-level security forced). The report lives there, not only in the run's state.
+   - **The Workflow's steps:**
+     - `check starter`;
+     - `read <year>-01` to `read <year>-12`, one page per month: an SQL aggregate that returns small totals with ids only, and records progress;
+     - `save report`: re-checks the starter, merges the months and writes the summary, guarded by `where status = 'running'`;
+     - `waitForEvent` for `report-decision`, with a 3-day timeout;
+     - `publish` or `reject`: right before it, re-checks in D1 that the decider is still an admin and the starter still a member, or refuses with a reason.
+   - **The tools:** `start_sales_report` returns the run id at once, `get_report_status` shows progress, the reason if it failed, and a short summary, and `approve_report` is for admins only. The workflow is `learn-mcp-step-13-sales-report`, bound as `SALES_REPORTS`.
+
+5. **Wrote the report Workflow (2026-12-18).**
+   - **Migration `db/migrations/0014_sales_reports.sql`:** a `sales_reports` table (company, report id = the run's instance id, who started it, year, status, `months_read`, the `summary` as JSON, the admin who decided, a reason, and timestamps).
+     - The table has row-level security enabled and forced, with the usual policy, and no TRUNCATE for anyone.
+     - The connector may SELECT and INSERT, and may UPDATE only the status, progress, summary, decision and reason, never who started it or the company.
+     - Applied to both databases on `step-13` with `npm run db:migrate:all -- .secrets.db-prod`.
+   - **`src/report-shapes.ts`:**
+     - the Zod schemas for the run's params, one month's totals and the summary;
+     - `mergeMonths`, which adds 12 months in whole cents, so amounts stay exact, and picks the top 5 products and customers with ties broken by id, so the same months always give the same summary;
+     - `readStepName`.
+   - **`src/sales-report-workflow.ts`:** the `SalesReportWorkflow` class.
+     - Steps: `check starter`, then `read 2026-01` to `read 2026-12` (the year read in 12 pages, one per month, each an SQL aggregate in the company's database that returns only ids and numbers), then `save report`.
+     - The report then waits as `awaiting_approval`; the wait and publish come in instruction 5.
+     - Every step: 3 more tries, 10 s apart and doubling, with a 2-minute timeout.
+     - A step that still fails ends the report as `failed`, with a reason that names the step and says to start a new report.
+   - **Why each step is idempotent (safe to run twice):**
+     - `check starter` only reads.
+     - Each `read` step reads the same totals every time, and its only write is `months_read = greatest(months_read, n)`, which gives the same value however often it runs.
+     - `save report` merges the saved months (the same input gives the same summary) and writes with `where status = 'running'` on the report's key, so a second run finds the status already moved on and changes nothing. There is one row per report, never a copy.
+     - `mark refused` and `mark failed` use the same guard.
+   - **Authority at run time:** every step re-reads the starter's membership in D1, so a starter removed part-way stops the report before the next month, with the reason. A run whose envelope names another person or company finds no report of theirs and writes nothing.
+   - **Config:** `cloudflare.config.ts` declares `SalesReportWorkflow: exports.workflow({ name: "learn-mcp-step-13-sales-report" })` and binds it as `SALES_REPORTS` with `bindings.workflow({ name, worker: "learn-mcp-step-13", exportName })`. `src/index.ts` exports the class. `npm run typecheck` passes, and `npx cf deploy --dry-run` lists `env.SALES_REPORTS` as a Workflow.
+   - **Tests:** a new `test/sales-report.test.ts` (15 tests) starts real runs and watches them with `introspectWorkflowInstance`:
+     - the totals match the fixture worked out by hand, for a shared company and for the enterprise company's own database;
+     - an empty year still gives a finished report;
+     - one failed try of `read 2026-03` is retried and still gives exactly one report;
+     - a step that keeps failing is recorded as `failed`, naming the step;
+     - a second run for a saved report changes nothing;
+     - a starter removed before or during the run means `refused`;
+     - another person's or another company's envelope writes nothing;
+     - bad params end the run with an error.
+   - **Other test suites updated:** `sales_reports` is in the data matrix (now 17 company tables), the run's reads are in the query check, and 0014 is in the isolation test's list.
+   - **Result:** these 4 files pass, **41 of 41 tests** in about 7 minutes. The log shows "uncaught exception ... Neon timeout" and "... NonRetryableError": those are the errors the tests cause on purpose (the mocked failing step and the bad params), not failures.
+
 ## Commands I learned
 
 - `npx cf auth activate <profile> .`: bind a Cloudflare login profile to this folder, so every `cf` command here uses that account.
