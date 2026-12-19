@@ -176,21 +176,35 @@ This is the plan for starting, watching, cancelling and retrieving a report in e
 2. Ask `who_am_i`. You should be admin of a new company. Write its id here.
 3. Ask Claude Code to seed that company: `npm run db:seed-mine -- <orgId> .secrets.db-prod`. That gives 26 orders in 2025 and 280 in 2026, so a range from 2025-03 has real data.
 
+**Signed up and seeded (2026-12-19):**
+- I signed up in both clients, and each `who_am_i` showed me as admin of my own company:
+  - Claude's company is `hceJHa9cQJj9EPQEqAaxrlLlpYkxScmD`;
+  - ChatGPT's company is `Dhq7gWEl9T7YL1RcV5YL5ax3aeF4COPL`.
+- Claude checked both in the remote D1 with `npx cf d1 query <database-id> --sql "..."`. In `cf` the query is `--sql`, not Wrangler's `--command`, and remote is the default.
+- Claude copied the demo sales into each with `npm run db:seed-mine -- <orgId> .secrets.db-prod`: 306 orders and 762 order lines.
+
 **What to expect from each client.** The client matrix shows no Tasks support for either client. The step README says Claude has had Tasks since 2026-11-24. So in each client, first note which way it works:
 - **With Tasks:** `generate_sales_report` returns a task, the client follows it itself, and an 18-month report shows a form.
 - **Without Tasks (the fallback):** you get a `report_id`, the TaskStatus card follows it, and an 18-month report is confirmed with two calls.
 
 | # | Test | Claude (web or Desktop) | ChatGPT | Expected |
 |---|---|---|---|---|
-| 1 | **Start** a year: "Generate a sales report for 2026" | | | The TaskStatus card shows "Building" and a progress bar. With Tasks, the client also shows a running task. |
-| 2 | **Watch:** keep the card on screen; ask "how is my report going?" | | | The bar moves one month at a time (now on read 2026-05 …) within about 30 s, then shows revenue, orders, units, the monthly columns, top products and customers, and "Ready · awaiting approval". `get_report_status` says the same. |
-| 3 | **Retrieve:** in a new chat, "show my latest sales report" | | | `get_report_status` without an id returns your latest report, with the finished report in the card. |
-| 4 | **Approve:** "approve that report" | | | `approve_report`, then `get_report_status` shows `published`. |
-| 5 | **Large report, yes:** "Generate a sales report from 2025-03 for 18 months" | | | With Tasks: a form states "18 months of orders (2025-03 to 2026-08)", answer yes. Without Tasks: the model states the size and asks; say yes, and it calls again with `confirmed: true`. Then 18 months are read and the card shows 2025-03 to 2026-08. |
+| 1 | **Start** a year: "Generate a sales report for 2026" | Pass. Claude chose `start_sales_report`, the fallback, so no task. By the time the card showed, the report was already finished: "Ready · awaiting approval", revenue 3,128,710.00, 280 orders, 3,916 units. | Pass. ChatGPT showed the card "Ready · awaiting approval" with revenue 3,128,710.00, 280 orders and 3,916 units, after working for 13 s. No task was created. The run `bfcb4479…` belongs to ChatGPT's company and read 2026-01 to 2026-12. | The TaskStatus card shows "Building" and a progress bar. With Tasks, the client also shows a running task. |
+| 2 | **Watch:** keep the card on screen; ask "how is my report going?" | Not seen yet. The 12 months were read before the card appeared, so the bar was never on screen. | Not seen. The report was finished before the card showed. "How is my report going?" returned the same finished report. | The bar moves one month at a time (now on read 2026-05 …) within about 30 s, then shows revenue, orders, units, the monthly columns, top products and customers, and "Ready · awaiting approval". `get_report_status` says the same. |
+| 3 | **Retrieve:** in a new chat, "show my latest sales report" | Pass. A new chat gave the same 2026 report through `get_report_status`. | Pass. A new chat returned the latest report. | `get_report_status` without an id returns your latest report, with the finished report in the card. |
+| 4 | **Approve:** "approve that report" | Pass. `approve_report` was called, and the card changed to "Published". | Pass. The card changed to "Published". The run ended `complete` with output `published`. | `approve_report`, then `get_report_status` shows `published`. |
+| 5 | **Large report, yes:** "Generate a sales report from 2025-03 for 18 months" | Pass, by the fallback. `generate_sales_report` answered "Needs your OK" for 18 months, 2025-03 to 2026-08, and started nothing. Claude asked me, I said yes, and the second call started it. The result was revenue 2,552,920.00, 229 orders, 3,245 units, with no sales from 2025-03 to 2025-11. The run (`fcd49bcc…`) read 18 months with 1 attempt each and had no "ask for confirmation" step, so the yes came through the two-call fallback, not a Tasks form. | Pass, by the fallback. The card said "Needs your OK" for 18 months, and ChatGPT drew its own yes-or-no choice. I chose yes, and it called again with `confirmed: true`. The run `e4b9b584…` (ChatGPT's company) read 2025-03 to 2026-08, saved the report, and waits for a decision. | With Tasks: a form states "18 months of orders (2025-03 to 2026-08)", answer yes. Without Tasks: the model states the size and asks; say yes, and it calls again with `confirmed: true`. Then 18 months are read and the card shows 2025-03 to 2026-08. |
 | 6 | **Large report, no:** the same request, answer no | | | With Tasks: cancelled, with "You chose not to run this 18-month report…" and nothing read. Without Tasks: nothing is started at all. |
 | 7 | **Cancel:** start another 18-month report, and cancel it while it waits for the form (or while a 2026 report is reading) | | | Only a client with Tasks can cancel (`tasks/cancel`): the task becomes `cancelled`. Ask Claude Code for `npx cf workflows instances get learn-mcp-step-14-sales-report <id>`; the run should be `terminated`. **Without Tasks there is no way to cancel:** no tool does it. Write down what happened. |
-| 8 | **Another company:** in ChatGPT, give Claude's report id: "show sales report <id>" | n/a | | "No report … that you can see", the same as for a made-up id. Nothing of the other company appears. |
-| 9 | **Screenshot** of the card with a finished report | `claude.png` | `chatgpt.png` | Claude crops a pasted screenshot into the step folder. |
+| 8 | **Another company:** in ChatGPT, give Claude's report id: "show sales report <id>" | n/a | Pass. ChatGPT's company asked for Claude's report `fcd49bcc…`. The answer was "No report with this ID that you can see", the same as for a made-up id. Claude's run was still `waiting`, unchanged. Saved as `chatgpt-other-company.png`. | "No report … that you can see", the same as for a made-up id. Nothing of the other company appears. |
+| 9 | **Screenshot** of the card with a finished report | `claude.png`: test 5, the size question, then the finished 18-month report | `chatgpt.png`: test 5's size question, then the published 2026 report | Claude crops a pasted screenshot into the step folder. |
+
+**Tasks support found in testing (2026-12-19):**
+- **Claude (claude.ai, web):** Claude did not use the Tasks extension. It took the fallback: `start_sales_report` for a year, and for 18 months `generate_sales_report` with two calls (`needs_confirmation`, then `confirmed: true`). No task handle and no `input_required` form appeared.
+- **What the matrix says:** the [client support matrix](https://modelcontextprotocol.io/extensions/client-matrix) has a blank Tasks cell for Claude, which agrees with this. The step README says Claude has had Tasks since 2026-11-24.
+- **What works anyway:** the rest of the server works in Claude, and the TaskStatus card shows each report.
+- **ChatGPT:** it did not use Tasks either; the matrix has a blank cell for it too. It took the same fallback, drew its own yes-or-no choice for the two-call confirmation, and showed the TaskStatus card for every report.
+- **So in both clients, `tasks/get`, `tasks/update` and `tasks/cancel` were not reached.** The automated tests are what show them working. Without Tasks, no client can cancel a report.
 
 **Afterwards:** ask Claude Code for `npx cf workflows instances list learn-mcp-step-14-sales-report`. Every report above should be there: `complete` for decided ones, `terminated` for the cancelled one, and `running` for one still waiting.
 
@@ -204,3 +218,15 @@ This is the plan for starting, watching, cancelling and retrieving a report in e
 - `npx cf hyperdrive create --body <json>`: creates a Hyperdrive config. The body holds the database password, so it is never printed or committed. `"caching": { "disabled": true }` stops one company being served another company's cached rows.
 - `npx cf deploy --dry-run`: builds the Worker and lists its bindings without uploading anything.
 - `npx vitest run test/<file>.test.ts`: runs one test file, which is much quicker than the full suite while I work on one part.
+- `npx cf d1 query <database-id> --sql "..."`: runs SQL on the remote D1. In `cf` the query goes in `--sql`, not Wrangler's `--command`.
+- `npx cf workflows instances list --workflow-name <name>` and `npx cf workflows instances get <id> --workflow-name <name>`: list a Workflow's runs, and show one run's steps and attempts.
+
+## Practice questions
+
+Practice: 1 B, 2 D, 3 A, 4 B, 5 C, 6 A, 7 D, 8 C, 9 D, 10 A, 11 D, 12 C, 13 C, 14 B, 15 B
+
+## Reflection
+
+What I learned: I learned how MCP Tasks work with Cloudflare Workflows. I understood how to start long-running tasks, check their progress, handle user confirmation, cancel tasks and retrieve completed reports securely.
+What was hard and how I got past it: The difficult part was connecting MCP Tasks with Cloudflare Workflows and managing task ownership and cancellation. I understood these concepts by studying the implementation, reviewing the tests and checking how authorization protects each task.
+What I will learn next: I will learn more about MCP Events, notifications and how servers send updates to clients without continuous polling.
