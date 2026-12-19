@@ -439,3 +439,77 @@ describe("a large report as a task", () => {
   });
 });
 
+
+// Step 14, instruction 6: a task id from another company is refused even while
+// its run is alive, and cancelling terminates the Workflow run mid-way.
+describe("cancelling and other companies, with live runs", () => {
+  const LARGE = { from: "2025-03", months: 18 };
+  const TERMINATED = "terminated";
+  const runStatus = async (id: string) => (await (await env.SALES_REPORTS.get(id)).status()).status;
+
+  it("refuses another company's tasks/get, tasks/update and tasks/cancel on a live run, and leaves the run waiting", async () => {
+    const starter = await joinAsMember("task-live-victim");
+    const watcher = await introspectWorkflow(env.SALES_REPORTS);
+    try {
+      // A large report: its run is alive and waits for its starter's answer.
+      const taskId: string = (await asTasksClient(starter.token, "tools/call", { name: "generate_sales_report", arguments: LARGE })).result.taskId;
+      await untilStatus(taskId, "input_required", starter.token);
+
+      const unknown = crypto.randomUUID();
+      const yes = { [CONFIRM_KEY]: { action: "accept", content: { confirm: true } } };
+      for (const [method, params] of [
+        ["tasks/get", {}],
+        ["tasks/update", { inputResponses: yes }],
+        ["tasks/cancel", {}],
+      ] as const) {
+        const theirs = await asTasksClient(outsiderToken, method, { taskId, ...params });
+        const nobody = await asTasksClient(outsiderToken, method, { taskId: unknown, ...params });
+        expect(theirs.result, method).toBeUndefined();
+        expect(theirs.error, method).toEqual(nobody.error);
+        expect(theirs.error, method).toMatchObject({ code: -32602, message: TASK_NOT_FOUND });
+      }
+
+      // Nothing happened to the run or the row: still waiting for the starter, nothing read.
+      expect(await runStatus(taskId)).not.toBe(TERMINATED);
+      expect(await rowOf(taskId)).toMatchObject({ status: "awaiting_input", months_read: 0, reason: null });
+      expect((await getTask(taskId, starter.token)).result.status).toBe("input_required");
+
+      // The starter can still cancel it, which shows the refusals above were about who asked.
+      expect((await asTasksClient(starter.token, "tasks/cancel", { taskId })).error).toBeUndefined();
+      expect(await runStatus(taskId)).toBe(TERMINATED);
+    } finally {
+      await watcher.dispose();
+    }
+  });
+
+  it("terminates a run that is reading months: it stops, and nothing more is written", { timeout: 90_000 }, async () => {
+    const starter = await joinAsMember("task-cancel-midway");
+    const watcher = await introspectWorkflow(env.SALES_REPORTS);
+    try {
+      const created = await asTasksClient(starter.token, "tools/call", { name: "generate_sales_report", arguments: { year: 2026 } });
+      const taskId: string = created.result.taskId;
+      const [run] = await watcher.get();
+      // Let it read its first month, then cancel while it is working.
+      await run.waitForStepResult({ name: "read 2026-01" });
+      expect((await getTask(taskId, starter.token)).result.status).toBe("working");
+
+      const cancel = await asTasksClient(starter.token, "tasks/cancel", { taskId });
+      expect(cancel.error).toBeUndefined();
+      expect(await runStatus(taskId)).toBe(TERMINATED);
+
+      const atCancel = await rowOf(taskId);
+      expect(atCancel).toMatchObject({ status: "cancelled", reason: expect.stringContaining("You cancelled this report") });
+      expect(atCancel?.months_read).toBeLessThan(12);
+
+      // A few seconds later nothing has moved: no more months, no saved report.
+      await new Promise((r) => setTimeout(r, 3_000));
+      expect(await rowOf(taskId)).toEqual(atCancel);
+      expect(await runStatus(taskId)).toBe(TERMINATED);
+      const ended = await getTask(taskId, starter.token);
+      expect(ended.result).toMatchObject({ status: "cancelled" });
+      expect(ended.result.result).toBeUndefined();
+    } finally {
+      await watcher.dispose();
+    }
+  });
+});

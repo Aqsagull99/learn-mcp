@@ -1,6 +1,6 @@
 # Step 14 notes: Tasks
 
-**Live MCP server:** not deployed yet (will be `https://learn-mcp-step-14.aqsa-gull-dev-ai99-210.workers.dev/mcp`)
+**Live MCP server:** `https://learn-mcp-step-14.aqsa-gull-dev-ai99-210.workers.dev/mcp` (deployed 2026-12-19)
 
 ## This step's own resources
 
@@ -148,6 +148,51 @@ Nothing that the Worker uses is shared with step 13, so step 13 stays live while
      A test that rendered the widget's React code was not added, because no step has one. It has to be checked by eye in Claude after deploying.
    - **Full suite (about 33 minutes):** 381 passed, 12 failed and 7 were skipped. None of the 12 failures were in report or widget tests. They were in draft orders, the connector role, imports, the rate limit and the query check, and every one was a lost connection to Neon ("cannot connect", "Connection terminated", "the database didn't answer"). The five files involved were run again on their own (the query check never loaded the first time): 40 of 40 pass.
    - `npx cf deploy --dry-run` lists the same bindings as before. Not deployed yet.
+
+9. **Tests and deploy (2026-12-19, instruction 6).**
+   - **Tests that were already there** (instructions 3 and 4):
+     - In the cross-tenant suite, `tasks/get`, `tasks/update` and `tasks/cancel` with the other company's report id answer exactly like an unknown id.
+     - In `test/report-tasks.test.ts`, cancelling a waiting report terminates its run.
+   - **Two new tests in `test/report-tasks.test.ts`, both with a live Workflow run:**
+     - **Another company and a live run:** another company's user calls `tasks/get`, `tasks/update` and `tasks/cancel` on a large report whose run is alive and waiting. Each gets the same `-32602` "Task not found" as a random id. The run is not terminated, and the row is still `awaiting_input` with nothing read. The starter can still cancel it, so the refusals were about who asked.
+     - **Cancel mid-run:** a 2026 report is cancelled after its first month is read. The run is `terminated` and the row is `cancelled` with the reason. Three seconds later the row is unchanged: no more months and no saved report. `tasks/get` shows `cancelled` with no result.
+   - `test/report-tasks.test.ts` and the cross-tenant suite pass: 54 of 54.
+   - **Deployed (2026-12-19):**
+     - The same way as step 13. Claude generated a new random `BETTER_AUTH_SECRET` into a temporary file outside the repo, deployed with `npm run deploy -- --secrets-file <file>`, and deleted the file. The value was never shown.
+     - The deploy used the `bootcamp-2` profile (the second account). It listed the same bindings as the dry run and created the Workflow `learn-mcp-step-14-sales-report`, the queue consumers and the `UserState` Durable Object. Version `bc11e551-58fd-4b99-b09a-0e20d898efab`.
+   - **Checks:**
+     - `/` answers "learn-mcp-step-14 is running".
+     - `/mcp` without a token answers 401.
+     - The protected-resource metadata answers 200.
+     - `npm run check:sign-up` gives 200 three times.
+     - `npx cf workflows list` shows `learn-mcp-step-14-sales-report`.
+
+## Client test plan
+
+This is the plan for starting, watching, cancelling and retrieving a report in each client. Fill in the results as you go.
+
+**Before you start (once per client):**
+1. Add the connector: `https://learn-mcp-step-14.aqsa-gull-dev-ai99-210.workers.dev/mcp` (Claude: Settings, Connectors; ChatGPT: Plugins, custom MCP server). It is a new server, so sign up again.
+2. Ask `who_am_i`. You should be admin of a new company. Write its id here.
+3. Ask Claude Code to seed that company: `npm run db:seed-mine -- <orgId> .secrets.db-prod`. That gives 26 orders in 2025 and 280 in 2026, so a range from 2025-03 has real data.
+
+**What to expect from each client.** The client matrix shows no Tasks support for either client. The step README says Claude has had Tasks since 2026-11-24. So in each client, first note which way it works:
+- **With Tasks:** `generate_sales_report` returns a task, the client follows it itself, and an 18-month report shows a form.
+- **Without Tasks (the fallback):** you get a `report_id`, the TaskStatus card follows it, and an 18-month report is confirmed with two calls.
+
+| # | Test | Claude (web or Desktop) | ChatGPT | Expected |
+|---|---|---|---|---|
+| 1 | **Start** a year: "Generate a sales report for 2026" | | | The TaskStatus card shows "Building" and a progress bar. With Tasks, the client also shows a running task. |
+| 2 | **Watch:** keep the card on screen; ask "how is my report going?" | | | The bar moves one month at a time (now on read 2026-05 …) within about 30 s, then shows revenue, orders, units, the monthly columns, top products and customers, and "Ready · awaiting approval". `get_report_status` says the same. |
+| 3 | **Retrieve:** in a new chat, "show my latest sales report" | | | `get_report_status` without an id returns your latest report, with the finished report in the card. |
+| 4 | **Approve:** "approve that report" | | | `approve_report`, then `get_report_status` shows `published`. |
+| 5 | **Large report, yes:** "Generate a sales report from 2025-03 for 18 months" | | | With Tasks: a form states "18 months of orders (2025-03 to 2026-08)", answer yes. Without Tasks: the model states the size and asks; say yes, and it calls again with `confirmed: true`. Then 18 months are read and the card shows 2025-03 to 2026-08. |
+| 6 | **Large report, no:** the same request, answer no | | | With Tasks: cancelled, with "You chose not to run this 18-month report…" and nothing read. Without Tasks: nothing is started at all. |
+| 7 | **Cancel:** start another 18-month report, and cancel it while it waits for the form (or while a 2026 report is reading) | | | Only a client with Tasks can cancel (`tasks/cancel`): the task becomes `cancelled`. Ask Claude Code for `npx cf workflows instances get learn-mcp-step-14-sales-report <id>`; the run should be `terminated`. **Without Tasks there is no way to cancel:** no tool does it. Write down what happened. |
+| 8 | **Another company:** in ChatGPT, give Claude's report id: "show sales report <id>" | n/a | | "No report … that you can see", the same as for a made-up id. Nothing of the other company appears. |
+| 9 | **Screenshot** of the card with a finished report | `claude.png` | `chatgpt.png` | Claude crops a pasted screenshot into the step folder. |
+
+**Afterwards:** ask Claude Code for `npx cf workflows instances list learn-mcp-step-14-sales-report`. Every report above should be there: `complete` for decided ones, `terminated` for the cancelled one, and `running` for one still waiting.
 
 ## Commands I learned
 
