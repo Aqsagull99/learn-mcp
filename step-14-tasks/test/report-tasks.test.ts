@@ -6,7 +6,7 @@
 import { introspectWorkflow } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { POLL_INTERVAL_MS, TASK_NOT_FOUND, TASK_TTL_MS, TASKS_EXTENSION, taskFromReport } from "../src/report-tasks";
+import { CONFIRM_KEY, POLL_INTERVAL_MS, readConfirmation, TASK_NOT_FOUND, TASK_TTL_MS, TASKS_EXTENSION, taskFromReport } from "../src/report-tasks";
 import type { ReportRow, StatusOutput } from "../src/report-tools";
 import { seedSales } from "./fixture";
 import { asTasksClient, callTool, companyOf, connect, signUp } from "./oauth";
@@ -47,16 +47,31 @@ beforeAll(async () => {
 async function seedReport(s: { createdBy: string; status?: string; monthsRead?: number; reason?: string | null }) {
   const reportId = crypto.randomUUID();
   await asOwnerFor(orgId, (client) =>
-    client.query(`insert into sales_reports (org_id, report_id, created_by, year, status, months_read, reason) values ($1, $2, $3, 2026, $4, $5, $6)`, [
-      orgId,
-      reportId,
-      s.createdBy,
-      s.status ?? "running",
-      s.monthsRead ?? 0,
-      s.reason ?? null,
-    ]),
+    client.query(
+      `insert into sales_reports (org_id, report_id, created_by, year, from_month, status, months_read, reason) values ($1, $2, $3, 2026, '2026-01-01', $4, $5, $6)`,
+      [orgId, reportId, s.createdBy, s.status ?? "running", s.monthsRead ?? 0, s.reason ?? null],
+    ),
   );
   return reportId;
+}
+
+/** A report's row as the database holds it, read as the owner. */
+async function rowOf(reportId: string) {
+  let row: { status: string; months_read: number; reason: string | null } | undefined;
+  await asOwnerFor(orgId, async (client) => {
+    row = (await client.query(`select status, months_read, reason from sales_reports where report_id = $1`, [reportId])).rows[0];
+  });
+  return row;
+}
+
+/** Polls tasks/get, as a client would, until the task reaches a status. */
+async function untilStatus(taskId: string, status: string, as: string) {
+  for (let i = 0; i < 100; i++) {
+    const { result } = await getTask(taskId, as);
+    if (result?.status === status) return result;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`task ${taskId} never reached ${status}`);
 }
 
 const getTask = (taskId: string, as = adminToken) => asTasksClient(as, "tasks/get", { taskId });
@@ -106,7 +121,7 @@ describe("generate_sales_report", () => {
       const started = await callTool(memberToken, "generate_sales_report", { year: 2026 });
       expect(started.isError).toBeFalsy();
       const reportId: string = started.structuredContent.report_id;
-      expect(started.structuredContent).toEqual({ report_id: reportId, year: 2026, status: "running" });
+      expect(started.structuredContent).toEqual({ report_id: reportId, year: 2026, period: "2026", months: 12, status: "running" });
       expect(started.content[0].text).toContain(`get_report_status with report_id ${reportId}`);
       await (await watcher.get())[0].waitForStepResult({ name: "save report" });
       expect((await callTool(memberToken, "get_report_status", { report_id: reportId })).structuredContent.status).toBe("awaiting_approval");
@@ -178,6 +193,8 @@ describe("taskFromReport", () => {
     report_id: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
     created_by: "u1",
     year: 2026,
+    from_month: "2026-01",
+    months_total: 12,
     status,
     months_read: 12,
     summary: null,
@@ -226,4 +243,199 @@ describe("taskFromReport", () => {
       error: { message: "a step kept failing" },
     });
   });
+
+  it("maps awaiting_input to input_required, with a form that states the size", () => {
+    const task = taskFromReport(row("awaiting_input", { from_month: "2025-03", months_total: 18, months_read: 0 }), status({}), null, result);
+    expect(task.status).toBe("input_required");
+    const ask = "inputRequests" in task ? task.inputRequests[CONFIRM_KEY] : undefined;
+    expect(ask?.method).toBe("elicitation/create");
+    expect(ask?.params.mode).toBe("form");
+    expect(ask?.params.message).toContain("18 months of orders (2025-03 to 2026-08)");
+    expect(ask?.params.requestedSchema).toMatchObject({ properties: { confirm: { type: "boolean" } }, required: ["confirm"] });
+  });
+
+  it("maps cancelled to cancelled with the reason, and shows progress out of the report's own length", () => {
+    expect(taskFromReport(row("cancelled", { reason: "You cancelled this report." }), status({}), null, result)).toMatchObject({
+      status: "cancelled",
+      statusMessage: "You cancelled this report.",
+    });
+    const working = taskFromReport(row("running", { months_total: 18, months_read: 7 }), status({ current_step: "read 2025-10" }), null, result);
+    expect(working.statusMessage).toBe('7 of 18 months read, now on "read 2025-10".');
+  });
 });
+
+describe("readConfirmation", () => {
+  it("reads only a form answer with confirm: true as a yes", () => {
+    expect(readConfirmation({ [CONFIRM_KEY]: { action: "accept", content: { confirm: true } } })).toBe("confirm");
+    expect(readConfirmation({ [CONFIRM_KEY]: { action: "accept", content: { confirm: false } } })).toBe("decline");
+    expect(readConfirmation({ [CONFIRM_KEY]: { action: "decline" } })).toBe("decline");
+    expect(readConfirmation({ [CONFIRM_KEY]: { action: "cancel" } })).toBe("decline");
+  });
+
+  it("ignores answers to questions that weren't asked, as the spec says", () => {
+    expect(readConfirmation(undefined)).toBeNull();
+    expect(readConfirmation({ some_other_key: { action: "accept", content: { confirm: true } } })).toBeNull();
+    expect(readConfirmation({ [CONFIRM_KEY]: "yes" })).toBeNull();
+  });
+});
+
+// Step 14, instruction 4: a report longer than a year as a task: input_required,
+// answered with tasks/update; cancelling with tasks/cancel; and the two-call
+// fallback for a client without Tasks.
+describe("a large report as a task", () => {
+  const LARGE = { from: "2025-03", months: 18 };
+  const startLarge = (token: string) => asTasksClient(token, "tools/call", { name: "generate_sales_report", arguments: LARGE });
+  const yes = { [CONFIRM_KEY]: { action: "accept", content: { confirm: true } } };
+
+  it("asks its starter to confirm the size, ignores an admin's answer, and reads every month after the starter's yes", { timeout: 120_000 }, async () => {
+    const starter = await joinAsMember("task-large-confirm");
+    const watcher = await introspectWorkflow(env.SALES_REPORTS);
+    try {
+      const created = await startLarge(starter.token);
+      expect(created.result).toMatchObject({ resultType: "task", status: "working" });
+      expect(created.result.statusMessage).toContain("18 months (2025-03 to 2026-08)");
+      const taskId: string = created.result.taskId;
+
+      const waiting = await untilStatus(taskId, "input_required", starter.token);
+      expect(waiting.inputRequests[CONFIRM_KEY].params.message).toContain("18 months of orders (2025-03 to 2026-08)");
+      expect((await rowOf(taskId))?.months_read).toBe(0);
+
+      // An admin can see the question, but it isn't theirs to answer.
+      const byAdmin = await asTasksClient(adminToken, "tasks/update", { taskId, inputResponses: yes });
+      expect(byAdmin.error?.message).toContain("Only the person who started this report");
+      expect((await getTask(taskId, starter.token)).result.status).toBe("input_required");
+
+      const update = await asTasksClient(starter.token, "tasks/update", { taskId, inputResponses: yes });
+      expect(update.error).toBeUndefined();
+      expect(update.result).toMatchObject({ resultType: "complete" });
+
+      await (await watcher.get())[0].waitForStepResult({ name: "save report" });
+      const done = await getTask(taskId, starter.token);
+      expect(done.result.status).toBe("completed");
+      expect(done.result.result.structuredContent).toMatchObject({
+        status: "awaiting_approval",
+        period: "2025-03 to 2026-08",
+        months_read: 18,
+        months_total: 18,
+        summary: { from: "2025-03", to: "2026-08", revenue: 4000 },
+      });
+    } finally {
+      await watcher.dispose();
+    }
+  });
+
+  it("cancels the report, reading nothing, when the starter says no", async () => {
+    const starter = await joinAsMember("task-large-decline");
+    const watcher = await introspectWorkflow(env.SALES_REPORTS);
+    try {
+      const taskId: string = (await startLarge(starter.token)).result.taskId;
+      await untilStatus(taskId, "input_required", starter.token);
+      await asTasksClient(starter.token, "tasks/update", { taskId, inputResponses: { [CONFIRM_KEY]: { action: "decline" } } });
+      await (await watcher.get())[0].waitForStatus("complete");
+      const ended = await getTask(taskId, starter.token);
+      expect(ended.result).toMatchObject({ status: "cancelled" });
+      expect(ended.result.statusMessage).toContain("You chose not to run this 18-month report");
+      expect((await rowOf(taskId))?.months_read).toBe(0);
+    } finally {
+      await watcher.dispose();
+    }
+  });
+
+  it("refuses an answer from a starter who has been removed from the company", async () => {
+    const starter = await joinAsMember("task-large-removed");
+    const watcher = await introspectWorkflow(env.SALES_REPORTS);
+    try {
+      const taskId: string = (await startLarge(starter.token)).result.taskId;
+      await untilStatus(taskId, "input_required", starter.token);
+      await env.DB.prepare(`delete from "member" where "userId" = ?`).bind(starter.userId).run();
+      // Membership is re-checked on every request, so the removed person's answer never reaches the run.
+      const late = await asTasksClient(starter.token, "tasks/update", { taskId, inputResponses: yes });
+      expect(late.result).toBeUndefined();
+      expect((await rowOf(taskId))?.status).toBe("awaiting_input");
+    } finally {
+      await watcher.dispose();
+    }
+  });
+
+  it("is cancelled by tasks/cancel: the row says why and the run is terminated", async () => {
+    const starter = await joinAsMember("task-large-cancel");
+    const watcher = await introspectWorkflow(env.SALES_REPORTS);
+    try {
+      const taskId: string = (await startLarge(starter.token)).result.taskId;
+      await untilStatus(taskId, "input_required", starter.token);
+
+      // Another member can't cancel it: their answer is "not found".
+      const other = await asTasksClient(otherMemberToken, "tasks/cancel", { taskId });
+      expect(other.error).toMatchObject({ code: -32602, message: TASK_NOT_FOUND });
+
+      const cancel = await asTasksClient(starter.token, "tasks/cancel", { taskId });
+      expect(cancel.error).toBeUndefined();
+      expect(cancel.result).toMatchObject({ resultType: "complete" });
+      const ended = await getTask(taskId, starter.token);
+      expect(ended.result).toMatchObject({ status: "cancelled" });
+      expect(ended.result.statusMessage).toContain("You cancelled this report");
+      expect((await (await env.SALES_REPORTS.get(taskId)).status()).status).toBe("terminated");
+
+      // Cancelling again, or answering now, changes nothing.
+      expect((await asTasksClient(starter.token, "tasks/cancel", { taskId })).error).toBeUndefined();
+      expect((await asTasksClient(starter.token, "tasks/update", { taskId, inputResponses: yes })).error).toBeUndefined();
+      expect((await rowOf(taskId))?.status).toBe("cancelled");
+    } finally {
+      await watcher.dispose();
+    }
+  });
+
+  it("leaves a finished task as it is when it is cancelled, and lets an admin cancel a member's report", async () => {
+    const refused = await seedReport({ createdBy: memberId, status: "refused", monthsRead: 2, reason: "stopped for a test" });
+    expect((await asTasksClient(memberToken, "tasks/cancel", { taskId: refused })).error).toBeUndefined();
+    expect(await rowOf(refused)).toMatchObject({ status: "refused", reason: "stopped for a test" });
+
+    const running = await seedReport({ createdBy: memberId, monthsRead: 3 });
+    expect((await asTasksClient(adminToken, "tasks/cancel", { taskId: running })).error).toBeUndefined();
+    expect(await rowOf(running)).toMatchObject({ status: "cancelled", reason: expect.stringContaining("An admin of the company cancelled") });
+  });
+
+  it("refuses tasks/update and tasks/cancel from a client without the Tasks extension", async () => {
+    const reportId = await seedReport({ createdBy: adminId });
+    expect((await asTasksClient(adminToken, "tasks/update", { taskId: reportId, inputResponses: yes }, {})).error?.code).toBe(-32021);
+    expect((await asTasksClient(adminToken, "tasks/cancel", { taskId: reportId }, {})).error?.code).toBe(-32021);
+  });
+
+  it("uses two calls without Tasks: the first states the size and starts nothing, the second (confirmed) starts it", { timeout: 120_000 }, async () => {
+    const starter = await joinAsMember("task-large-fallback");
+    const count = async () => {
+      let n = -1;
+      await asOwnerFor(orgId, async (client) => {
+        n = (await client.query<{ n: number }>(`select count(*)::int as n from sales_reports where created_by = $1`, [starter.userId])).rows[0].n;
+      });
+      return n;
+    };
+    for (const tool of ["start_sales_report", "generate_sales_report"]) {
+      const asked = await callTool(starter.token, tool, LARGE);
+      expect(asked.isError).toBeFalsy();
+      expect(asked.structuredContent).toMatchObject({ report_id: null, status: "needs_confirmation", months: 18, period: "2025-03 to 2026-08" });
+      expect(asked.content[0].text).toContain("confirmed: true");
+    }
+    expect(await count()).toBe(0);
+
+    const watcher = await introspectWorkflow(env.SALES_REPORTS);
+    try {
+      const started = await callTool(starter.token, "start_sales_report", { ...LARGE, confirmed: true });
+      expect(started.structuredContent).toMatchObject({ status: "running", months: 18 });
+      await (await watcher.get())[0].waitForStepResult({ name: "save report" });
+      expect((await rowOf(started.structuredContent.report_id))?.months_read).toBe(18);
+    } finally {
+      await watcher.dispose();
+    }
+  });
+
+  it("refuses a range it can't build, with what to change", async () => {
+    const both = await callTool(memberToken, "start_sales_report", { year: 2026, from: "2026-01" });
+    expect(both.content[0].text).toContain("not both");
+    const future = await callTool(memberToken, "start_sales_report", { from: `${new Date().getUTCFullYear() + 1}-01` });
+    expect(future.content[0].text).toContain("hasn't started yet");
+    const tooLong = await callTool(memberToken, "start_sales_report", { from: "2025-01", months: 25 });
+    expect(tooLong.isError).toBe(true);
+  });
+});
+

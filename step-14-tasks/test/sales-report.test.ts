@@ -9,8 +9,8 @@
 import { introspectWorkflowInstance } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { DECISION_EVENT, type MonthTotals, mergeMonths, readStepName } from "../src/report-shapes";
-import { DECIDER_NOT_ADMIN, STARTER_GONE, STARTER_GONE_BEFORE_PUBLISH } from "../src/sales-report-workflow";
+import { CONFIRM_EVENT, DECISION_EVENT, lastMonthOf, type MonthTotals, mergeMonths, monthAt, periodText, readStepName } from "../src/report-shapes";
+import { DECIDER_NOT_ADMIN, STARTER_GONE, STARTER_GONE_BEFORE_PUBLISH, STARTER_GONE_WHILE_WAITING, WRONG_ANSWERER } from "../src/sales-report-workflow";
 import { seedSales } from "./fixture";
 import { companyOf, signUp } from "./oauth";
 import { asDedicatedOwnerFor, asOwnerFor } from "./test-env";
@@ -45,7 +45,7 @@ async function newCompany(name: string, where: "shared" | "dedicated" = "shared"
 async function recordReport(company: Company, year = 2026, createdBy = company.userId): Promise<string> {
   const reportId = crypto.randomUUID();
   await company.owner(company.orgId, (client) =>
-    client.query(`insert into sales_reports (org_id, report_id, created_by, year) values ($1, $2, $3, $4)`, [company.orgId, reportId, createdBy, year]),
+    client.query(`insert into sales_reports (org_id, report_id, created_by, year, from_month) values ($1, $2, $3, $4, make_date($4, 1, 1))`, [company.orgId, reportId, createdBy, year]),
   );
   return reportId;
 }
@@ -187,14 +187,15 @@ describe("the sales report Workflow", () => {
     expect(row.summary).toMatchObject(EXPECTED);
   });
 
-  it("counts only its own company: another company's sales never enter the totals", async () => {
+  // Whole runs (12 months): under the full suite's load they can pass the 30-second default.
+  it("counts only its own company: another company's sales never enter the totals", { timeout: 90_000 }, async () => {
     // The demo company from the migrations and every other test company have sales in 2026 too.
     const reportId = await recordReport(shop);
     await runReport(shop, reportId);
     expect((await reportOf(shop, reportId)).summary).toMatchObject({ revenue: 4000, orders: 3 });
   });
 
-  it("a year with no sales gives an empty, but finished, report", async () => {
+  it("a year with no sales gives an empty, but finished, report", { timeout: 90_000 }, async () => {
     const reportId = await recordReport(shop, 2019);
     await runReport(shop, reportId, { params: paramsFor(shop, reportId, 2019) });
     const row = await reportOf(shop, reportId);
@@ -429,5 +430,196 @@ describe("the sales report Workflow: waiting for a decision and publishing", () 
       },
     });
     expect(output?.status).toBe("rejected");
+  });
+});
+
+// Step 14, instruction 4: a report over a range of months, and a report longer
+// than a year that waits (step.waitForEvent) for its starter to confirm its size.
+describe("the sales report Workflow: ranges and confirming a large report", () => {
+  let company: Company;
+  // 2025-03 to 2026-08: 18 months, more than a year, and the fixture's three orders fall inside it.
+  const FROM = "2025-03";
+  const MONTHS = 18;
+
+  async function joinMember(name: string) {
+    const person = await signUp(name);
+    await env.DB.prepare(`delete from "member" where "userId" = ?`).bind(person.userId).run();
+    await env.DB.prepare(`insert into "member" ("id", "organizationId", "userId", "role", "createdAt") values (?, ?, ?, 'member', ?)`)
+      .bind(crypto.randomUUID(), company.orgId, person.userId, Date.now())
+      .run();
+    return person.userId;
+  }
+
+  /** Records a report over a range, as start_sales_report does from step 14. */
+  async function recordRange(createdBy: string, from = FROM, months = MONTHS): Promise<string> {
+    const reportId = crypto.randomUUID();
+    await company.owner(company.orgId, (client) =>
+      client.query(`insert into sales_reports (org_id, report_id, created_by, year, from_month, months_total) values ($1, $2, $3, $4, $5::date, $6)`, [
+        company.orgId,
+        reportId,
+        createdBy,
+        Number(from.slice(0, 4)),
+        `${from}-01`,
+        months,
+      ]),
+    );
+    return reportId;
+  }
+
+  const rangeParams = (reportId: string, userId: string, extra: { from?: string; months?: number; confirmed?: boolean } = {}) => ({
+    envelope: { orgId: company.orgId, userId, requestId: `req_${reportId}` },
+    reportId,
+    year: Number((extra.from ?? FROM).slice(0, 4)),
+    from: extra.from ?? FROM,
+    months: extra.months ?? MONTHS,
+    ...(extra.confirmed === undefined ? {} : { confirmed: extra.confirmed }),
+  });
+
+  const answer = (answeredBy: string, decision: "confirm" | "decline", orgId = company.orgId) => ({ orgId, answeredBy, decision, requestId: `req_${crypto.randomUUID()}` });
+
+  async function confirmation(reportId: string) {
+    let row: { confirmed_by: string | null; months_total: number } | undefined;
+    await company.owner(company.orgId, async (client) => {
+      row = (await client.query(`select confirmed_by, months_total from sales_reports where report_id = $1`, [reportId])).rows[0];
+    });
+    return row!;
+  }
+
+  beforeAll(async () => {
+    company = await newCompany("report-ranges");
+  });
+
+  it("names a range's months and its period", () => {
+    expect(monthAt("2025-03", 0)).toEqual({ year: 2025, month: 3 });
+    expect(monthAt("2025-03", 10)).toEqual({ year: 2026, month: 1 });
+    expect(lastMonthOf("2025-03", 18)).toBe("2026-08");
+    expect(periodText("2026-01", 12)).toBe("2026");
+    expect(periodText("2025-03", 18)).toBe("2025-03 to 2026-08");
+  });
+
+  it("reads a short range month by month and saves its own length as the progress", { timeout: 90_000 }, async () => {
+    const starter = await joinMember("range-short");
+    const reportId = await recordRange(starter, "2026-01", 6);
+    const output = await runReport(company, reportId, { params: rangeParams(reportId, starter, { from: "2026-01", months: 6 }), decision: "timeout" });
+    expect(output?.status).toBe("expired");
+    const row = await reportOf(company, reportId);
+    expect(row.months_read).toBe(6);
+    expect(row.summary).toMatchObject({ from: "2026-01", to: "2026-06", revenue: 4000, orders: 3 });
+  });
+
+  it("waits for its starter to confirm a report longer than a year, then reads every month", { timeout: 120_000 }, async () => {
+    const starter = await joinMember("range-confirm");
+    const reportId = await recordRange(starter);
+    const output = await runReport(company, reportId, {
+      params: rangeParams(reportId, starter),
+      decision: "timeout",
+      prepare: async (m) => {
+        await m.mockEvent({ type: CONFIRM_EVENT, payload: answer(starter, "confirm") });
+      },
+      during: async (instance) => {
+        // The question is asked before any month is read.
+        await instance.waitForStepResult({ name: "ask for confirmation" });
+      },
+    });
+    expect(output?.status).toBe("expired"); // no admin decided; the report itself was built
+    const row = await reportOf(company, reportId);
+    expect(row.months_read).toBe(MONTHS);
+    expect(row.summary).toMatchObject({ from: FROM, to: "2026-08", revenue: 4000, orders: 3 });
+    expect((await confirmation(reportId)).confirmed_by).toBe(starter);
+  });
+
+  it("cancels the report, reading nothing, when the starter declines", async () => {
+    const starter = await joinMember("range-decline");
+    const reportId = await recordRange(starter);
+    const output = await runReport(company, reportId, {
+      params: rangeParams(reportId, starter),
+      prepare: async (m) => {
+        await m.mockEvent({ type: CONFIRM_EVENT, payload: answer(starter, "decline") });
+      },
+    });
+    expect(output?.status).toBe("cancelled");
+    const row = await reportOf(company, reportId);
+    expect(row).toMatchObject({ status: "cancelled", months_read: 0, summary: null });
+    expect(row.reason).toContain("You chose not to run this 18-month report (2025-03 to 2026-08)");
+  });
+
+  it("cancels the report when the answer names someone other than its starter", async () => {
+    const starter = await joinMember("range-starter");
+    const someoneElse = await joinMember("range-someone-else");
+    const reportId = await recordRange(starter);
+    const output = await runReport(company, reportId, {
+      params: rangeParams(reportId, starter),
+      prepare: async (m) => {
+        await m.mockEvent({ type: CONFIRM_EVENT, payload: answer(someoneElse, "confirm") });
+      },
+    });
+    expect(output?.status).toBe("cancelled");
+    expect(await reportOf(company, reportId)).toMatchObject({ status: "cancelled", reason: WRONG_ANSWERER, months_read: 0 });
+  });
+
+  it("cancels the report when the answer names another company", async () => {
+    const starter = await joinMember("range-other-company");
+    const reportId = await recordRange(starter);
+    const output = await runReport(company, reportId, {
+      params: rangeParams(reportId, starter),
+      prepare: async (m) => {
+        await m.mockEvent({ type: CONFIRM_EVENT, payload: answer(starter, "confirm", "org_somewhere_else") });
+      },
+    });
+    expect(output?.status).toBe("cancelled");
+    expect(await reportOf(company, reportId)).toMatchObject({ status: "cancelled", reason: WRONG_ANSWERER });
+  });
+
+  it("cancels the report with a clear reason when its starter was removed while it waited, even if their yes arrives", async () => {
+    const starter = await joinMember("range-removed");
+    const reportId = await recordRange(starter);
+    const output = await runReport(company, reportId, {
+      params: rangeParams(reportId, starter),
+      during: async (instance) => {
+        await instance.waitForStepResult({ name: "ask for confirmation" });
+        // Removed while the report waits; then their earlier "yes" reaches the run.
+        await env.DB.prepare(`delete from "member" where "userId" = ?`).bind(starter).run();
+        await (await env.SALES_REPORTS.get(reportId)).sendEvent({ type: CONFIRM_EVENT, payload: answer(starter, "confirm") });
+      },
+    });
+    expect(output?.status).toBe("cancelled");
+    expect(await reportOf(company, reportId)).toMatchObject({ status: "cancelled", reason: STARTER_GONE_WHILE_WAITING, months_read: 0, summary: null });
+  });
+
+  it("expires when no one answers in time, and is cancelled instead if the starter was removed meanwhile", async () => {
+    const waiting = await joinMember("range-unanswered");
+    const unanswered = await recordRange(waiting);
+    const expired = await runReport(company, unanswered, {
+      params: rangeParams(unanswered, waiting),
+      prepare: async (m) => {
+        await m.forceEventTimeout({ name: "wait for confirmation" });
+      },
+    });
+    expect(expired?.status).toBe("expired");
+    expect((await reportOf(company, unanswered)).reason).toContain("No one confirmed this report's size");
+
+    const removed = await joinMember("range-removed-unanswered");
+    const gone = await recordRange(removed);
+    const cancelled = await runReport(company, gone, {
+      params: rangeParams(gone, removed),
+      during: async (instance) => {
+        await instance.waitForStepResult({ name: "ask for confirmation" });
+        await env.DB.prepare(`delete from "member" where "userId" = ?`).bind(removed).run();
+      },
+      prepare: async (m) => {
+        await m.forceEventTimeout({ name: "wait for confirmation" });
+      },
+    });
+    expect(cancelled?.status).toBe("cancelled");
+    expect((await reportOf(company, gone)).reason).toBe(STARTER_GONE_WHILE_WAITING);
+  });
+
+  it("doesn't ask again when the starter already confirmed with the two-call fallback", { timeout: 120_000 }, async () => {
+    const starter = await joinMember("range-preconfirmed");
+    const reportId = await recordRange(starter);
+    const output = await runReport(company, reportId, { params: rangeParams(reportId, starter, { confirmed: true }), decision: "timeout" });
+    expect(output?.status).toBe("expired");
+    expect((await reportOf(company, reportId)).months_read).toBe(MONTHS);
+    expect((await confirmation(reportId)).confirmed_by).toBeNull();
   });
 });

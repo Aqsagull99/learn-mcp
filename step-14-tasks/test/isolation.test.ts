@@ -128,6 +128,7 @@ describe("constraints", () => {
       "0013_order_imports.sql",
       "0014_sales_reports.sql",
       "0015_report_tasks.sql",
+      "0016_report_ranges.sql",
     ]);
   });
 });

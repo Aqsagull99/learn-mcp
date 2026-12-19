@@ -72,7 +72,7 @@ async function seedMarked(asOwner: Owner, orgId: string, m: string) {
     const reportId = crypto.randomUUID();
     reportIds.set(orgId, reportId);
     await client.query(
-      `insert into sales_reports (org_id, report_id, created_by, year, status, months_read, reason) values ($1, $2, 'test', 2026, 'failed', 3, $3)`,
+      `insert into sales_reports (org_id, report_id, created_by, year, from_month, status, months_read, reason) values ($1, $2, 'test', 2026, '2026-01-01', 'failed', 3, $3)`,
       [orgId, reportId, `${m} reason`],
     );
   });
@@ -258,6 +258,28 @@ describe.each([
     expect(JSON.stringify(theirs)).not.toContain(victim.orgId);
     // The victim, who owns it, can read it: the refusal above is about who asks, not a broken id.
     expect((await asTasksClient(victim.token, "tasks/get", { taskId: victimReport })).result?.taskId).toBe(victimReport);
+  });
+
+  it("can't answer or cancel the other company's task: tasks/update and tasks/cancel answer exactly as for an unknown id", async () => {
+    const [actor, victim] = pair();
+    const victimReport = reportIds.get(victim.orgId);
+    expect(victimReport).toBeDefined();
+    const before = (await asTasksClient(victim.token, "tasks/get", { taskId: victimReport })).result;
+    const yes = { confirm_size: { action: "accept", content: { confirm: true } } };
+    for (const [method, params] of [
+      ["tasks/update", { inputResponses: yes }],
+      ["tasks/cancel", {}],
+    ] as const) {
+      const theirs = await asTasksClient(actor.token, method, { taskId: victimReport, ...params });
+      const unknown = await asTasksClient(actor.token, method, { taskId: crypto.randomUUID(), ...params });
+      expect(theirs.result).toBeUndefined();
+      expect(theirs.error).toEqual(unknown.error);
+      expect(JSON.stringify(theirs)).not.toContain(victim.orgId);
+    }
+    // The victim's task is exactly as it was: not cancelled, not answered.
+    const after = (await asTasksClient(victim.token, "tasks/get", { taskId: victimReport })).result;
+    expect(after.status).toBe(before.status);
+    expect(after.status).not.toBe("cancelled");
   });
 
   it("changed nothing of the other company's: orders, settings, cache, members or policies", async () => {

@@ -98,6 +98,38 @@ Nothing that the Worker uses is shared with step 13, so step 13 stays live while
    - `npx cf deploy --dry-run` lists the same bindings as before. Not deployed yet.
    - **Pre-existing log noise:** test runs print "Engine was never started" and "instance.not_found" warnings. They come from the local Workflows engine when a test looks up a report that has no run. The unchanged step 13 tests print them too.
 
+7. **Progress, cancelling and confirming a large report (2026-12-19, instruction 4).**
+   - **Design choice (made by Claude, for me to review):** a "report over more than a year" needs a range, so reports now take `from` (a month like `2025-03`) and `months` (1 to 24, default 12) instead of only `year`. `year` alone still gives a calendar year, as in step 13. A report longer than 12 months asks its starter to confirm the size.
+   - **Migration `0016_report_ranges.sql`:**
+     - adds `from_month` and `months_total`, with step 13's rows backfilled to January and 12 months;
+     - changes the `months_read` check to count up to the report's own length;
+     - adds `confirmed_by` and `confirmed_at`, recording who confirmed and when.
+
+     I applied it to both databases on the `step-14` branch.
+   - **Progress:** each read step saves `months_read`. `tasks/get` shows it as "7 of 18 months read, now on read 2025-10".
+   - **Cancelling (`tasks/cancel`):** the starter or an admin of the company may cancel.
+     1. It marks the row `cancelled`, with a reason, and only while the report is still in progress.
+     2. Then it terminates the Workflow run. Every write of the run has `where status = 'running'`, so a run caught between steps changes nothing after that.
+     3. A finished task stays as it is.
+
+     The answer is an empty acknowledgement, as the spec says.
+   - **The result:** a completed task's `result` is the saved report, the same answer `get_report_status` gives.
+   - **Confirming a large report:**
+     1. The run's "ask for confirmation" step sets the row to `awaiting_input`. Then the run waits with `step.waitForEvent` for up to 1 day.
+     2. `tasks/get` shows `input_required` with an elicitation form. The form states the size ("18 months of orders, 2025-03 to 2026-08") and has one yes-or-no field.
+     3. `tasks/update` is accepted only from the starter. It builds the answer from the request's verified company and user, never from what the client typed, and sends it to the run.
+     4. The run checks the answer's company and user against its own envelope, and checks in D1 that the starter is still a member right now. A yes sets the row back to `running`. A no, a wrong answerer or a removed starter cancels the report with a clear reason, and nothing is read.
+     5. No answer within a day: the report expires. If the starter was removed in that time, it is cancelled instead, with the removal reason.
+   - **Fallback without Tasks:** for a report over 12 months, `start_sales_report` and `generate_sales_report` first answer `needs_confirmation`, state the size and start nothing. The same call with `confirmed: true` starts it. A Tasks client ignores `confirmed`, so the person answers the form themselves.
+   - **Something I learned the hard way:** the SDK takes `inputResponses` out of a request's params, because 2026-07-28 reserves that name, and hands it to the handler as `req.mcpReq.inputResponses`. Until the handler read it from there, every answer was silently ignored and the run waited forever.
+   - **Tests:**
+     - The Workflow (`test/sales-report.test.ts`): 9 new tests cover a short range, confirm, decline, a wrong person, a wrong company, a starter removed while waiting (even when their yes arrives), the timeout and the two-call case.
+     - Tasks (`test/report-tasks.test.ts`): 30 of 30 pass. They cover `input_required` with the form; an admin's answer refused; the starter's yes reading all 18 months; a no; a removed starter's answer refused; cancelling, with the run terminated; cancelling twice; and the two-call fallback.
+     - Cross-tenant: `tasks/update` and `tasks/cancel` on the other company's task answer exactly like an unknown id, and the task doesn't change.
+     - The test seeds now set `from_month`; the migration list and the query check list the new SQL.
+   - **Full suite (about 35 minutes):** 394 of 396 passed. The two failures were step 13 whole-run tests in `test/sales-report.test.ts` that passed 30 seconds under the suite's load, the same problem as in item 6. I gave them 90 seconds, and both pass.
+   - `npx cf deploy --dry-run` lists the same bindings as before. Not deployed yet.
+
 ## Commands I learned
 
 - `npx cf auth activate bootcamp-2 .`: binds a Cloudflare login profile to this folder, so every `cf` command run here uses that account.

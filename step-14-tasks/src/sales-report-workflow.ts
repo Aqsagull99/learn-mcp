@@ -1,6 +1,12 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type WorkflowStepConfig } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import {
+  CONFIRM_ABOVE_MONTHS,
+  CONFIRM_EVENT,
+  CONFIRM_TIMEOUT,
+  CONFIRM_TIMEOUT_TEXT,
+  type Confirmation,
+  confirmationSchema,
   type Decision,
   DECISION_EVENT,
   DECISION_TIMEOUT,
@@ -8,8 +14,11 @@ import {
   decisionSchema,
   type MonthTotals,
   mergeMonths,
+  monthAt,
   monthRange,
   nameSummary,
+  periodText,
+  rangeOf,
   type ReportParams,
   reportParamsSchema,
   readStepName,
@@ -36,11 +45,18 @@ import { forTenant, resolveBackgroundTenant } from "./tenant";
  *
  * The steps, and why each is safe to repeat:
  *   1. "check starter": reads D1 and the report's row, writes nothing.
- *   2. "read <year>-01" ... "read <year>-12": one month each (the year is read
- *      in twelve pages). Reading gives the same totals every time, and the
+ *   1a. Only for a report longer than a year that its starter hasn't confirmed
+ *      yet (step 14): "ask for confirmation" sets the row to awaiting_input
+ *      "where status = 'running'"; "wait for confirmation" (step.waitForEvent,
+ *      1 day) sleeps until tasks/update sends the starter's answer; "check
+ *      confirmation" checks the answer's company and person against the
+ *      envelope and the starter's membership in D1 now, then sets the row back
+ *      to running "where status = 'awaiting_input'", or cancels it with the reason.
+ *   2. "read <month>" for each month of the range (twelve for a year, up to
+ *      24): one month each. Reading gives the same totals every time, and the
  *      only write, months_read = greatest(months_read, n), sets the same
- *      value however often it runs.
- *   3. "save report": merges the twelve saved months (pure arithmetic, so the
+ *      value however often it runs. months_read is the progress a task shows.
+ *   3. "save report": merges the saved months (pure arithmetic, so the
  *      same input gives the same summary) and writes it with
  *      "where status = 'running'", keyed by (org_id, report_id): one row,
  *      updated once; a repeat finds the status already moved on and changes nothing.
@@ -121,7 +137,7 @@ export const REPORT_PROGRESS_SQL = `
  * (or a report refused meanwhile) changes nothing. $1 company, $2 report, $3 summary.
  */
 export const SAVE_REPORT_SQL = `
-  update sales_reports set summary = $3::jsonb, months_read = 12, status = 'awaiting_approval'
+  update sales_reports set summary = $3::jsonb, months_read = months_total, status = 'awaiting_approval'
   where org_id = $1 and report_id = $2::uuid and status = 'running'
   returning status`;
 
@@ -132,7 +148,27 @@ export const SAVE_REPORT_SQL = `
  */
 export const END_REPORT_SQL = `
   update sales_reports set status = $3, reason = $4
-  where org_id = $1 and report_id = $2::uuid and status in ('running', 'awaiting_approval')`;
+  where org_id = $1 and report_id = $2::uuid and status in ('running', 'awaiting_input', 'awaiting_approval')`;
+
+/**
+ * A large report waits for its starter's answer (step 14): the task shows
+ * input_required. Only from running, so a cancelled report stays cancelled.
+ * $1 company, $2 report.
+ */
+export const AWAIT_INPUT_SQL = `
+  update sales_reports set status = 'awaiting_input'
+  where org_id = $1 and report_id = $2::uuid and status = 'running'
+  returning status`;
+
+/**
+ * The starter confirmed: back to running, recording who and when. Only from
+ * awaiting_input, so a repeat (or a report cancelled meanwhile) changes nothing.
+ * $1 company, $2 report, $3 the starter.
+ */
+export const CONFIRM_REPORT_SQL = `
+  update sales_reports set status = 'running', confirmed_by = $3, confirmed_at = now()
+  where org_id = $1 and report_id = $2::uuid and status = 'awaiting_input'
+  returning status`;
 
 /**
  * Publishes or rejects a waiting report, once. $1 company, $2 report,
@@ -175,17 +211,20 @@ async function checkStarter(db: D1Database, params: ReportParams): Promise<Check
 }
 
 /**
- * Steps 2 to 13. One month of the year, in the company's own database with the
- * company set. The result is small (totals, and ids with numbers), well under
- * the 1 MiB a step may save, and the CPU work is tiny: Postgres adds up the rows.
+ * The "read" steps. One month of the range (index 0 is its first month), in the
+ * company's own database with the company set. The result is small (totals,
+ * and ids with numbers), well under the 1 MiB a step may save, and the CPU
+ * work is tiny: Postgres adds up the rows.
  */
-async function readMonth(db: D1Database, params: ReportParams, month: number): Promise<Checked<{ totals: MonthTotals }>> {
+async function readMonth(db: D1Database, params: ReportParams, index: number): Promise<Checked<{ totals: MonthTotals }>> {
   // Membership is read again for every month: if the starter is removed
   // part-way, the next month isn't read.
   const { ctx, authority } = await resolveBackgroundTenant(db, params.envelope);
   if (!authority.member) return { ok: false, reason: STARTER_GONE, record: true };
 
-  const { label, from, to } = monthRange(params.year, month);
+  const at = monthAt(rangeOf(params).from, index);
+  const { label, from, to } = monthRange(at.year, at.month);
+  const month = index + 1;
   const totals = await forTenant(ctx, async (client) => {
     const values = [ctx.orgId, from, to];
     const all = (await client.query<{ revenue_cents: string; orders: number; units: number }>(MONTH_TOTALS_SQL, values)).rows[0];
@@ -268,8 +307,65 @@ async function decide(db: D1Database, params: ReportParams, decision: Decision):
   return { ok: true, status };
 }
 
-/** Ends a report that is still running or waiting as refused, expired or failed, with a reason the user can act on. */
-async function endReport(db: D1Database, params: ReportParams, status: "refused" | "failed" | "expired", reason: string): Promise<{ status: string }> {
+/** The reason when the starter was removed while their large report waited for their answer (step 14). */
+export const STARTER_GONE_WHILE_WAITING =
+  "The person who started this report was removed from the company while it waited for them to confirm its size, so it was cancelled and nothing was read.";
+/** The reason when an answer names a company or person other than the report's own. */
+export const WRONG_ANSWERER = "The answer to this report's size question didn't come from the person who started it, so the report was cancelled and nothing was read.";
+
+/** Step 1a, "ask for confirmation": the row shows awaiting_input, so tasks/get asks the starter. */
+async function askForConfirmation(db: D1Database, params: ReportParams): Promise<{ waiting: boolean }> {
+  const { ctx } = await resolveBackgroundTenant(db, params.envelope);
+  const asked = await forTenant(ctx, (client) => client.query<{ status: string }>(AWAIT_INPUT_SQL, [ctx.orgId, params.reportId]));
+  if (asked.rows.length > 0) return { waiting: true };
+  // Nothing updated: an earlier try already asked, or the report was cancelled meanwhile.
+  const now = (await forTenant(ctx, async (client) => (await client.query<{ status: string }>(REPORT_SQL, [ctx.orgId, params.reportId])).rows[0]?.status, { readOnly: true })) ?? "missing";
+  return { waiting: now === "awaiting_input" };
+}
+
+/** What "check confirmation" decides. */
+type Answered = { next: "read" } | { next: "stop"; status: string };
+
+/**
+ * Step 1a, "check confirmation". The answer must name this report's own
+ * company and starter, and the starter must still be a member of the company
+ * now, when the answer is acted on: they may have been removed while the
+ * report waited. Then a confirm sets the row back to running; a decline, or
+ * any failed check, cancels the report with a reason the user can read.
+ */
+async function applyConfirmation(db: D1Database, params: ReportParams, answer: Confirmation): Promise<Answered> {
+  const cancel = async (reason: string): Promise<Answered> => {
+    await endReport(db, params, "cancelled", reason);
+    return { next: "stop", status: "cancelled" };
+  };
+  if (answer.orgId !== params.envelope.orgId || answer.answeredBy !== params.envelope.userId) return cancel(WRONG_ANSWERER);
+
+  const { ctx, authority } = await resolveBackgroundTenant(db, params.envelope);
+  if (!authority.member) return cancel(STARTER_GONE_WHILE_WAITING);
+  if (answer.decision === "decline") {
+    const { from, months } = rangeOf(params);
+    return cancel(`You chose not to run this ${months}-month report (${periodText(from, months)}), so it was cancelled and nothing was read.`);
+  }
+
+  const resumed = await forTenant(ctx, (client) => client.query<{ status: string }>(CONFIRM_REPORT_SQL, [ctx.orgId, params.reportId, answer.answeredBy]));
+  if (resumed.rows.length > 0) return { next: "read" };
+  // Not waiting any more: an earlier try already confirmed it, or it was cancelled meanwhile.
+  const now = (await forTenant(ctx, async (client) => (await client.query<{ status: string }>(REPORT_SQL, [ctx.orgId, params.reportId])).rows[0]?.status, { readOnly: true })) ?? "missing";
+  return now === "running" ? { next: "read" } : { next: "stop", status: now };
+}
+
+/**
+ * No answer in time. A starter who was removed meanwhile gets the removal
+ * reason (cancelled); otherwise the report expires, like an undecided one.
+ */
+async function unanswered(db: D1Database, params: ReportParams): Promise<{ status: string }> {
+  const { authority } = await resolveBackgroundTenant(db, params.envelope);
+  if (!authority.member) return endReport(db, params, "cancelled", STARTER_GONE_WHILE_WAITING);
+  return endReport(db, params, "expired", `No one confirmed this report's size within ${CONFIRM_TIMEOUT_TEXT}, so nothing was read. Start it again if it is still needed.`);
+}
+
+/** Ends a report that is still running or waiting, with a reason the user can act on. */
+async function endReport(db: D1Database, params: ReportParams, status: "refused" | "failed" | "expired" | "cancelled", reason: string): Promise<{ status: string }> {
   // The person may be gone, but the report's row is in the company's database: route by the company's tier now.
   const { ctx } = await resolveBackgroundTenant(db, params.envelope);
   await forTenant(ctx, (client) => client.query(END_REPORT_SQL, [ctx.orgId, params.reportId, status, reason.slice(0, 500)]));
@@ -299,10 +395,42 @@ export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
       const start = await step.do(current, STEP_CONFIG, () => checkStarter(db, params));
       if (!start.ok) return await refuse(start);
 
+      const range = rangeOf(params);
+      // More than a year of orders, not yet confirmed (step 14): ask the starter first, and read nothing until they answer.
+      if (range.months > CONFIRM_ABOVE_MONTHS && params.confirmed !== true) {
+        current = "ask for confirmation";
+        const asked = await step.do(current, STEP_CONFIG, () => askForConfirmation(db, params));
+        if (!asked.waiting) return { reportId: params.reportId, status: "cancelled" };
+        log("report_awaiting_input", params, { months: range.months });
+
+        // While waiting, the run holds no CPU and survives redeploys; tasks/update wakes it with sendEvent.
+        current = "wait for confirmation";
+        let answerEvent: { payload: unknown };
+        try {
+          answerEvent = await step.waitForEvent<Confirmation>(current, { type: CONFIRM_EVENT, timeout: CONFIRM_TIMEOUT });
+        } catch {
+          log("report_unanswered", params);
+          const ended = await step.do("mark unanswered", STEP_CONFIG, () => unanswered(db, params));
+          return { reportId: params.reportId, status: ended.status };
+        }
+
+        // Only tasks/update sends this event, but the payload is still checked before it is trusted.
+        const answer = confirmationSchema.safeParse(answerEvent.payload);
+        if (!answer.success) {
+          await step.do("mark cancelled", STEP_CONFIG, () => endReport(db, params, "cancelled", WRONG_ANSWERER));
+          return { reportId: params.reportId, status: "cancelled" };
+        }
+        current = "check confirmation";
+        const answered = await step.do(current, STEP_CONFIG, () => applyConfirmation(db, params, answer.data));
+        log("report_answered", params, { decision: answer.data.decision, next: answered.next });
+        if (answered.next === "stop") return { reportId: params.reportId, status: answered.status };
+      }
+
       const months: MonthTotals[] = [];
-      for (let month = 1; month <= 12; month++) {
-        current = readStepName(params.year, month);
-        const read = await step.do(current, STEP_CONFIG, () => readMonth(db, params, month));
+      for (let index = 0; index < range.months; index++) {
+        const at = monthAt(range.from, index);
+        current = readStepName(at.year, at.month);
+        const read = await step.do(current, STEP_CONFIG, () => readMonth(db, params, index));
         if (!read.ok) return await refuse(read);
         months.push(read.totals);
       }

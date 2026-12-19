@@ -74,7 +74,7 @@ async function seedMarked(orgId: string) {
     ]);
     // A saved sales report (step 13), with the marker in its summary.
     await client.query(
-      `insert into sales_reports (org_id, report_id, created_by, year, status, months_read, summary) values ($1, $2, 'test', 2026, 'awaiting_approval', 12, $3::jsonb)`,
+      `insert into sales_reports (org_id, report_id, created_by, year, from_month, status, months_read, summary) values ($1, $2, 'test', 2026, '2026-01-01', 'awaiting_approval', 12, $3::jsonb)`,
       [orgId, VICTIM_REPORT_ID, JSON.stringify({ note: `${m} report` })],
     );
   });

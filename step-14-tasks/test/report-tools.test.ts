@@ -44,8 +44,8 @@ async function seedReport(s: { createdBy: string; status?: string; monthsRead?: 
   const reportId = crypto.randomUUID();
   await asOwnerFor(orgId, (client) =>
     client.query(
-      `insert into sales_reports (org_id, report_id, created_by, year, status, months_read, reason, created_at)
-       values ($1, $2, $3, 2026, $4, $5, $6, now() - make_interval(secs => $7))`,
+      `insert into sales_reports (org_id, report_id, created_by, year, from_month, status, months_read, reason, created_at)
+       values ($1, $2, $3, 2026, '2026-01-01', $4, $5, $6, now() - make_interval(secs => $7))`,
       [orgId, reportId, s.createdBy, s.status ?? "running", s.monthsRead ?? 0, s.reason ?? null, s.ageSeconds ?? 0],
     ),
   );
@@ -63,7 +63,7 @@ describe("start_sales_report", () => {
       const started = await start({ year: 2026 });
       expect(started.isError).toBeFalsy();
       const reportId: string = started.structuredContent.report_id;
-      expect(started.structuredContent).toEqual({ report_id: reportId, year: 2026, status: "running" });
+      expect(started.structuredContent).toEqual({ report_id: reportId, year: 2026, period: "2026", months: 12, status: "running" });
       expect(started.content[0].text).toContain(`get_report_status with report_id ${reportId}`);
 
       // The run the tool created, with the tenant envelope and the report as its params.
@@ -121,7 +121,7 @@ describe("start_sales_report", () => {
     for (let i = 0; i < MAX_RUNNING_REPORTS; i++) await seedReport({ createdBy: person.userId });
     const refused = await start({ year: 2026 }, person.token);
     expect(refused.isError).toBe(true);
-    expect(refused.content[0].text).toContain(`already have ${MAX_RUNNING_REPORTS} reports running`);
+    expect(refused.content[0].text).toContain(`already have ${MAX_RUNNING_REPORTS} reports in progress`);
     const n = await asOwnerFor(orgId, async (client) =>
       (await client.query<{ n: number }>(`select count(*)::int as n from sales_reports where created_by = $1`, [person.userId])).rows[0].n,
     );
@@ -273,7 +273,7 @@ describe("approve_report", () => {
     const reportId = crypto.randomUUID();
     await asOwnerFor(orgId, (client) =>
       client.query(
-        `insert into sales_reports (org_id, report_id, created_by, year, status, months_read, summary) values ($1, $2, $3, 2026, 'awaiting_approval', 12, $4::jsonb)`,
+        `insert into sales_reports (org_id, report_id, created_by, year, from_month, status, months_read, summary) values ($1, $2, $3, 2026, '2026-01-01', 'awaiting_approval', 12, $4::jsonb)`,
         [orgId, reportId, memberId, JSON.stringify({ year: 2026, revenue: 0, orders: 0, units: 0, months: [], topProducts: [], topCustomers: [], productsSold: 0, customersWhoBought: 0 })],
       ),
     );

@@ -18,15 +18,84 @@ export const LAST_YEAR = 2100;
 /** How many products and customers the summary names. */
 export const TOP_N = 5;
 
-/** What a run is started with. Workflows don't check params at run time, so the run parses them with this. */
+/** The longest report, in months (step 14): two years. */
+export const MAX_MONTHS = 24;
+
+/** A report longer than this many months (more than a year of orders) asks its starter to confirm the size first. */
+export const CONFIRM_ABOVE_MONTHS = 12;
+
+/** A month written as "2026-03". */
+export const monthLabel = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use a month like 2026-03.");
+
+/**
+ * What a run is started with. Workflows don't check params at run time, so the run parses them with this.
+ *
+ * Step 14 adds a range: from (the first month) and months (how many). Without
+ * them a report is the year, January to December, as in step 13. confirmed is
+ * true when the size needs no question: the report is a year or less, or its
+ * starter already confirmed it with the tool's two-call fallback.
+ */
 export const reportParamsSchema = z
   .object({
     envelope: tenantEnvelopeSchema,
     reportId: z.uuid(),
     year: z.number().int().min(FIRST_YEAR).max(LAST_YEAR),
+    from: monthLabel.optional(),
+    months: z.number().int().min(1).max(MAX_MONTHS).optional(),
+    confirmed: z.boolean().optional(),
   })
   .strict();
 export type ReportParams = z.infer<typeof reportParamsSchema>;
+
+/** A run's range, with step 13's defaults filled in. */
+export function rangeOf(params: Pick<ReportParams, "year" | "from" | "months">): { from: string; months: number } {
+  return { from: params.from ?? `${params.year}-01`, months: params.months ?? 12 };
+}
+
+/** The year and month that is `index` months after `from` ("2025-07" and 6 give 2026, 1). */
+export function monthAt(from: string, index: number): { year: number; month: number } {
+  const [y, m] = from.split("-").map(Number);
+  const zeroBased = (m - 1) + index;
+  return { year: y + Math.floor(zeroBased / 12), month: (zeroBased % 12) + 1 };
+}
+
+/** The label of the range's last month. */
+export const lastMonthOf = (from: string, months: number) => {
+  const { year, month } = monthAt(from, months - 1);
+  return `${year}-${String(month).padStart(2, "0")}`;
+};
+
+/** "2026" for a calendar year, otherwise "2025-07 to 2026-12": how a report's range is named to people. */
+export function periodText(from: string, months: number): string {
+  if (from.endsWith("-01") && months === 12) return from.slice(0, 4);
+  return `${from} to ${lastMonthOf(from, months)}`;
+}
+
+/**
+ * The event tasks/update sends to a run waiting for its starter to confirm a
+ * large report (step 14). Letters, digits, "-" and "_" only, like DECISION_EVENT.
+ */
+export const CONFIRM_EVENT = "size-confirmation";
+
+/** How long a large report waits for its starter's answer before it expires. */
+export const CONFIRM_TIMEOUT = "1 day";
+export const CONFIRM_TIMEOUT_TEXT = "1 day";
+
+/**
+ * What the confirmation event carries. answeredBy, orgId and requestId come from
+ * the verified context of the tasks/update request, never from what the client
+ * typed; the run parses the payload with this, then checks the company and the
+ * person against its own envelope, and the person's membership in D1, before acting.
+ */
+export const confirmationSchema = z
+  .object({
+    orgId: z.string().min(1).max(64),
+    answeredBy: z.string().min(1).max(200),
+    decision: z.enum(["confirm", "decline"]),
+    requestId: z.string().min(1).max(200),
+  })
+  .strict();
+export type Confirmation = z.infer<typeof confirmationSchema>;
 
 /**
  * The event approve_report sends to a waiting run. Its type must match
@@ -75,6 +144,9 @@ export type MonthTotals = z.infer<typeof monthTotalsSchema>;
 /** The summary saved in sales_reports.summary and shown by get_report_status. Amounts in the company's currency. */
 export const reportSummarySchema = z.object({
   year: z.number().int(),
+  // The range covered (step 14). Optional, because step 13's summaries don't have it: they cover their year.
+  from: z.string().optional(),
+  to: z.string().optional(),
   revenue: z.number(),
   orders: z.number().int(),
   units: z.number().int(),
@@ -133,6 +205,7 @@ export function mergeMonths(year: number, months: MonthTotals[]) {
   const sum = (pick: (m: MonthTotals) => number) => months.reduce((total, m) => total + pick(m), 0);
   return {
     year,
+    ...(months.length ? { from: months[0].month, to: months[months.length - 1].month } : {}),
     revenue: toMoney(sum((m) => m.revenueCents)),
     orders: sum((m) => m.orders),
     units: sum((m) => m.units),

@@ -87,6 +87,10 @@ const EXEMPT: Record<string, string> = {
   END_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
   INSERT_REPORT_SQL: "writes one row with org_id = $1; WITH CHECK refuses any other company",
   DECIDE_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
+  // Step 14, instruction 4: the size question and tasks/cancel.
+  AWAIT_INPUT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
+  CONFIRM_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); USING hides other companies' rows",
+  CANCEL_REPORT_SQL: "updates one report by its full key (org_id = $1 and report_id = $2); test/tenancy/cross-tenant.test.ts checks tasks/cancel can't reach another company's report",
 };
 
 /** True when a result holds nothing: no rows, or only zeros, nulls and empty text. */
@@ -102,7 +106,7 @@ beforeAll(async () => {
   await describeProducts(other, { 1: "Green tea leaves for a light, fresh cup", 3: "Salted potato crisps, a crunchy snack" });
   // A running sales report (step 13) started by "test", so a report query without its filter would find it.
   await withClient(ownerUrl, (client) =>
-    client.query(`insert into sales_reports (org_id, report_id, created_by, year) values ($1, $2, 'test', 2026)`, [other, crypto.randomUUID()]),
+    client.query(`insert into sales_reports (org_id, report_id, created_by, year, from_month) values ($1, $2, 'test', 2026, '2026-01-01')`, [other, crypto.randomUUID()]),
   );
 });
 
