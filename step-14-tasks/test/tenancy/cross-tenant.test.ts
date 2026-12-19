@@ -10,7 +10,7 @@ import { inTenantTransaction, type TenantContext, tenantKey } from "../../src/te
 import * as policyTools from "../../src/policy-tools";
 import { parameterCount } from "../../src/tool-helpers";
 import { TEST_MODEL, testEmbed, toVectorLiteral } from "../../scripts/retrieval-lib.mjs";
-import { callTool, companyOf, connect, mcp, ORIGIN, signUp } from "../oauth";
+import { asTasksClient, callTool, companyOf, connect, mcp, ORIGIN, signUp } from "../oauth";
 import { asDedicatedOwnerFor, asOwnerFor, connectorUrl } from "../test-env";
 import { WIDGET_HTML, type WidgetName } from "../../dist/widgets/index";
 import { widgetUri } from "../../src/widgets";
@@ -210,6 +210,9 @@ function attemptsOn(victim: Company): Record<string, Record<string, unknown>[]> 
     // Sales reports (step 13): the actor's own report reads only its own company's sales;
     // the other company's report, by its id, reads like an id that doesn't exist.
     start_sales_report: [{ year: 2026 }],
+    // Step 14: the same report as a task tool. Called here without the Tasks extension, it answers
+    // like start_sales_report; the task methods are attempted in their own test below.
+    generate_sales_report: [{ year: 2026 }],
     get_report_status: [{}, { report_id: reportIds.get(victim.orgId) }],
     approve_report: [{ report_id: reportIds.get(victim.orgId), decision: "approve" }],
   };
@@ -242,6 +245,20 @@ describe.each([
     expect(leaks).toEqual([]);
     // Every tool, one after another, over Neon: about 30 seconds with step 12's tools, so it gets 60.
   }, 60_000);
+
+  it("can't read the other company's report as a task: tasks/get answers exactly as for an unknown id", async () => {
+    const [actor, victim] = pair();
+    const victimReport = reportIds.get(victim.orgId);
+    expect(victimReport).toBeDefined();
+    const theirs = await asTasksClient(actor.token, "tasks/get", { taskId: victimReport });
+    const unknown = await asTasksClient(actor.token, "tasks/get", { taskId: crypto.randomUUID() });
+    expect(theirs.result).toBeUndefined();
+    expect(theirs.error).toEqual(unknown.error);
+    expect(JSON.stringify(theirs)).not.toContain(victim.marker);
+    expect(JSON.stringify(theirs)).not.toContain(victim.orgId);
+    // The victim, who owns it, can read it: the refusal above is about who asks, not a broken id.
+    expect((await asTasksClient(victim.token, "tasks/get", { taskId: victimReport })).result?.taskId).toBe(victimReport);
+  });
 
   it("changed nothing of the other company's: orders, settings, cache, members or policies", async () => {
     const [actor, victim] = pair();

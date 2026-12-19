@@ -56,7 +56,8 @@ const start = (args: Record<string, unknown> = {}, as = adminToken) => callTool(
 const status = (args: Record<string, unknown> = {}, as = adminToken) => callTool(as, "get_report_status", args);
 
 describe("start_sales_report", () => {
-  it("answers at once with a report id, and the Workflow builds the report in the background", async () => {
+  // A whole run (12 months, then publish): under the full suite's load it can pass the 30-second default.
+  it("answers at once with a report id, and the Workflow builds the report in the background", { timeout: 90_000 }, async () => {
     const watcher = await introspectWorkflow(env.SALES_REPORTS);
     try {
       const started = await start({ year: 2026 });

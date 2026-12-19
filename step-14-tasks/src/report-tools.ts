@@ -23,8 +23,8 @@ import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
 /** How many reports one person may have running at once, so a loop of calls can't start hundreds of runs. */
 export const MAX_RUNNING_REPORTS = 3;
 
-/** A new report, running. $1 company, $2 report, $3 user, $4 year. */
-export const INSERT_REPORT_SQL = `insert into sales_reports (org_id, report_id, created_by, year) values ($1, $2::uuid, $3, $4)`;
+/** A new report, running. $1 company, $2 report, $3 user, $4 year. Returns created_at for a task's createdAt (step 14). */
+export const INSERT_REPORT_SQL = `insert into sales_reports (org_id, report_id, created_by, year) values ($1, $2::uuid, $3, $4) returning created_at`;
 
 /** The person's reports still running. $1 company, $2 user. */
 export const RUNNING_REPORTS_SQL = `select count(*)::int as n from sales_reports where org_id = $1 and created_by = $2 and status = 'running'`;
@@ -35,7 +35,7 @@ export const RUNNING_REPORTS_SQL = `select count(*)::int as n from sales_reports
  * or null, $3 user, $4 whether the caller is an admin (read from D1 on this request).
  */
 export const FIND_REPORT_SQL = `
-  select report_id::text as report_id, created_by, year, status, months_read, summary, reason, decided_by, created_at, decided_at
+  select report_id::text as report_id, created_by, year, status, months_read, summary, reason, decided_by, created_at, decided_at, updated_at
   from sales_reports
   where org_id = $1
     and case when $2::uuid is null then created_by = $3
@@ -44,7 +44,7 @@ export const FIND_REPORT_SQL = `
   limit 1`;
 
 const STATUSES = ["running", "awaiting_approval", "published", "rejected", "refused", "expired", "failed"] as const;
-type ReportStatus = (typeof STATUSES)[number];
+export type ReportStatus = (typeof STATUSES)[number];
 
 /** Statuses after which nothing more will change. */
 const FINAL: ReportStatus[] = ["published", "rejected", "refused", "expired", "failed"];
@@ -75,9 +75,9 @@ const statusOutput = z.object({
   started_by_you: z.boolean(),
   summary: reportSummarySchema.nullable().describe("The finished report: totals by month, top products and customers. Null until it is saved."),
 });
-type StatusOutput = z.infer<typeof statusOutput>;
+export type StatusOutput = z.infer<typeof statusOutput>;
 
-interface ReportRow {
+export interface ReportRow {
   report_id: string;
   created_by: string;
   year: number;
@@ -88,13 +88,15 @@ interface ReportRow {
   decided_by: string | null;
   created_at: Date;
   decided_at: Date | null;
+  /** When the row last changed (migration 0015), for a task's lastUpdatedAt. */
+  updated_at: Date;
 }
 
 /** The current UTC year: a report may cover it (so far) or any year before it. */
 const thisYear = () => new Date().getUTCFullYear();
 
 /** Which step a running report is on, from its progress. */
-function currentStep(row: ReportRow): string | null {
+export function currentStep(row: ReportRow): string | null {
   if (row.status === "awaiting_approval") return "wait for decision";
   if (row.status !== "running") return null;
   return row.months_read < 12 ? `read ${monthRange(row.year, row.months_read + 1).label}` : "save report";
@@ -106,7 +108,7 @@ function currentStep(row: ReportRow): string | null {
  * alone would say "running" forever; this catches that. null when the run
  * is fine or can't be looked up.
  */
-async function runProblem(reportId: string): Promise<string | null> {
+export async function runProblem(reportId: string): Promise<string | null> {
   try {
     const run = await (await env.SALES_REPORTS.get(reportId)).status();
     if (run.status === "errored" || run.status === "terminated") {
@@ -134,7 +136,7 @@ function nextStep(s: Pick<StatusOutput, "status" | "current_step" | "error">): s
   }
 }
 
-function toStatus(row: ReportRow, ctx: TenantContext, problem: string | null): StatusOutput {
+export function toStatus(row: ReportRow, ctx: TenantContext, problem: string | null): StatusOutput {
   const summary = row.summary ? reportSummarySchema.parse(row.summary) : null;
   const base = {
     report_id: row.report_id,
@@ -154,7 +156,7 @@ function toStatus(row: ReportRow, ctx: TenantContext, problem: string | null): S
 const money = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** A short text version for the model: the state, and the headline figures when the report is ready. */
-function statusText(s: StatusOutput): string {
+export function statusText(s: StatusOutput): string {
   const head = {
     running: `Report ${s.report_id} for ${s.year} is running: ${s.months_read} of 12 months read${s.current_step ? `, now on "${s.current_step}"` : ""}.`,
     awaiting_approval: `Report ${s.report_id} for ${s.year} is ready and waiting for an admin's approval.`,
@@ -178,6 +180,110 @@ function statusText(s: StatusOutput): string {
   return lines.join("\n");
 }
 
+/** The input of start_sales_report, and of generate_sales_report (step 14), which starts reports the same way. */
+export const startInput = z
+  .object({
+    year: z
+      .number()
+      .int()
+      .min(FIRST_YEAR)
+      .max(2100)
+      .optional()
+      .describe("The year to report on, for example 2026. Leave it out for the current year (so far)."),
+  })
+  .strict();
+
+/** A report that was started: its row is recorded and its Workflow run exists. */
+export interface StartedReport {
+  reportId: string;
+  year: number;
+  createdAt: Date;
+}
+
+/**
+ * Starts one report: the checks (rate limit, year, running reports), the row,
+ * then the Workflow run. Shared by start_sales_report and generate_sales_report,
+ * so both start reports in exactly the same way. Returns the report, or a tool
+ * error that says what to do.
+ */
+export async function startReport(ctx: TenantContext, year: number | undefined): Promise<{ ok: true; report: StartedReport } | { ok: false; error: ReturnType<typeof toolError> }> {
+  const { orgId } = ctx;
+  const limited = await writeLimit(ctx);
+  if (limited) return { ok: false, error: limited };
+
+  const reportYear = year ?? thisYear();
+  if (reportYear > thisYear()) return { ok: false, error: toolError(`${reportYear} hasn't started yet. Pick ${thisYear()} or an earlier year.`) };
+
+  const reportId = crypto.randomUUID();
+  // Record the report before starting the run: the run's first step refuses
+  // a report that isn't in the company's database as this person's.
+  const recorded = await safely(() =>
+    forTenant(ctx, async (client) => {
+      const running = (await client.query<{ n: number }>(RUNNING_REPORTS_SQL, [orgId, ctx.userId])).rows[0].n;
+      if (running >= MAX_RUNNING_REPORTS) return null;
+      return (await client.query<{ created_at: Date }>(INSERT_REPORT_SQL, [orgId, reportId, ctx.userId, reportYear])).rows[0].created_at;
+    }),
+  );
+  if (!recorded.ok) return { ok: false, error: recorded.error };
+  if (!recorded.value) {
+    return {
+      ok: false,
+      error: toolError(`You already have ${MAX_RUNNING_REPORTS} reports running. Wait for one to finish (check them with get_report_status), then start another.`),
+    };
+  }
+
+  // The run gets the tenant envelope (ids only) and the report; it reads the
+  // person's role and the company's database from D1 itself, at run time.
+  const params: ReportParams = { envelope: envelopeOf(ctx), reportId, year: reportYear };
+  try {
+    await env.SALES_REPORTS.create({ id: reportId, params });
+  } catch (error) {
+    console.error(JSON.stringify({ event: "report_start_error", orgId, reportId, message: String(error).slice(0, 200) }));
+    await safely(() =>
+      forTenant(ctx, (client) =>
+        client.query(END_REPORT_SQL, [orgId, reportId, "failed", "The background run couldn't be started. Start the report again in a minute."]),
+      ),
+    );
+    return { ok: false, error: toolError(`The report couldn't be started: the background service didn't answer. Nothing was built. Try again in a minute.`) };
+  }
+  return { ok: true, report: { reportId, year: reportYear, createdAt: new Date(recorded.value) } };
+}
+
+/** The ordinary answer for a started report: its id, and how to follow it. */
+export function startedResult(report: StartedReport) {
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: `Report ${report.reportId} for ${report.year} started. It is being built in the background; call get_report_status with report_id ${report.reportId} to follow it.`,
+      },
+    ],
+    structuredContent: { report_id: report.reportId, year: report.year, status: "running" as const },
+  };
+}
+
+/**
+ * Reads one report the caller may see: with an id, that report if they started
+ * it or are an admin; without one, their own latest. null for a report that
+ * doesn't exist, is another company's, or is another member's: all read alike.
+ */
+export async function readReport(ctx: TenantContext, reportId: string | null) {
+  // The role was read from D1 on this request (src/tenant.ts), never from the token or an argument.
+  const isAdmin = ctx.role === "admin";
+  return safely(() =>
+    forTenant(ctx, async (client) => (await client.query<ReportRow>(FIND_REPORT_SQL, [ctx.orgId, reportId, ctx.userId, isAdmin])).rows[0] ?? null, {
+      readOnly: true,
+    }),
+  );
+}
+
+/** The full status of a report row, as get_report_status answers it. The run is looked up only for a running report. */
+export async function reportResult(row: ReportRow, ctx: TenantContext) {
+  const problem = row.status === "running" ? await runProblem(row.report_id) : null;
+  const status = toStatus(row, ctx, problem);
+  return { status, problem, result: { content: [{ type: "text" as const, text: statusText(status) }], structuredContent: status } };
+}
+
 export function registerReportTools(server: McpServer, ctx: TenantContext): void {
   const { orgId } = ctx;
 
@@ -191,71 +297,15 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
         "call get_report_status with it to follow progress and to read the report when it is ready. " +
         "Once ready, a report waits for an admin of the company to approve it. " +
         `For a quick answer to one question, use answer_business_question or get_sales_summary instead. At most ${MAX_RUNNING_REPORTS} of your reports can run at once.`,
-      inputSchema: z
-        .object({
-          year: z
-            .number()
-            .int()
-            .min(FIRST_YEAR)
-            .max(2100)
-            .optional()
-            .describe("The year to report on, for example 2026. Leave it out for the current year (so far)."),
-        })
-        .strict(),
+      inputSchema: startInput,
       outputSchema: startOutput,
       // It adds a report and changes nothing that exists, so it isn't destructive.
       // Calling it twice starts two reports, so it isn't idempotent.
       annotations: CREATES,
     },
     async ({ year }) => {
-      const limited = await writeLimit(ctx);
-      if (limited) return limited;
-
-      const reportYear = year ?? thisYear();
-      if (reportYear > thisYear()) return toolError(`${reportYear} hasn't started yet. Pick ${thisYear()} or an earlier year.`);
-
-      const reportId = crypto.randomUUID();
-      // Record the report before starting the run: the run's first step refuses
-      // a report that isn't in the company's database as this person's.
-      const recorded = await safely(() =>
-        forTenant(ctx, async (client) => {
-          const running = (await client.query<{ n: number }>(RUNNING_REPORTS_SQL, [orgId, ctx.userId])).rows[0].n;
-          if (running >= MAX_RUNNING_REPORTS) return false;
-          await client.query(INSERT_REPORT_SQL, [orgId, reportId, ctx.userId, reportYear]);
-          return true;
-        }),
-      );
-      if (!recorded.ok) return recorded.error;
-      if (!recorded.value) {
-        return toolError(
-          `You already have ${MAX_RUNNING_REPORTS} reports running. Wait for one to finish (check them with get_report_status), then start another.`,
-        );
-      }
-
-      // The run gets the tenant envelope (ids only) and the report; it reads the
-      // person's role and the company's database from D1 itself, at run time.
-      const params: ReportParams = { envelope: envelopeOf(ctx), reportId, year: reportYear };
-      try {
-        await env.SALES_REPORTS.create({ id: reportId, params });
-      } catch (error) {
-        console.error(JSON.stringify({ event: "report_start_error", orgId, reportId, message: String(error).slice(0, 200) }));
-        await safely(() =>
-          forTenant(ctx, (client) =>
-            client.query(END_REPORT_SQL, [orgId, reportId, "failed", "The background run couldn't be started. Start the report again in a minute."]),
-          ),
-        );
-        return toolError(`The report couldn't be started: the background service didn't answer. Nothing was built. Try again in a minute.`);
-      }
-
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: `Report ${reportId} for ${reportYear} started. It is being built in the background; call get_report_status with report_id ${reportId} to follow it.`,
-          },
-        ],
-        structuredContent: { report_id: reportId, year: reportYear, status: "running" as const },
-      };
+      const started = await startReport(ctx, year);
+      return started.ok ? startedResult(started.report) : started.error;
     },
   );
 
@@ -348,13 +398,7 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
       annotations: READ_ONLY,
     },
     async ({ report_id }) => {
-      // The role was read from D1 on this request (src/tenant.ts), never from the token or an argument.
-      const isAdmin = ctx.role === "admin";
-      const read = await safely(() =>
-        forTenant(ctx, async (client) => (await client.query<ReportRow>(FIND_REPORT_SQL, [orgId, report_id ?? null, ctx.userId, isAdmin])).rows[0] ?? null, {
-          readOnly: true,
-        }),
-      );
+      const read = await readReport(ctx, report_id ?? null);
       if (!read.ok) return read.error;
       // The same answer whether the report doesn't exist, is another company's, or is someone else's.
       if (!read.value) {
@@ -365,11 +409,8 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
         );
       }
 
-      const row = read.value;
       // The run is looked up only after the row proved the report is in the caller's company.
-      const problem = row.status === "running" ? await runProblem(row.report_id) : null;
-      const status = toStatus(row, ctx, problem);
-      return { content: [{ type: "text" as const, text: statusText(status) }], structuredContent: status };
+      return (await reportResult(read.value, ctx)).result;
     },
   );
 }

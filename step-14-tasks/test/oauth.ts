@@ -123,8 +123,11 @@ export async function connect(cookie: string): Promise<string> {
   return tokens.access_token;
 }
 
-/** Sends one 2026-07-28 MCP request to /mcp with a bearer token. */
-export function mcp(token: string | null, method: string, params: Record<string, unknown>, name?: string) {
+/** The client capabilities of a client that supports MCP Tasks (step 14). */
+export const TASKS_CLIENT = { extensions: { "io.modelcontextprotocol/tasks": {} } };
+
+/** Sends one 2026-07-28 MCP request to /mcp with a bearer token, as a client with the given capabilities (none by default). */
+export function mcp(token: string | null, method: string, params: Record<string, unknown>, name?: string, clientCapabilities: Record<string, unknown> = {}) {
   return exports.default.fetch(`${ORIGIN}/mcp`, {
     method: "POST",
     headers: {
@@ -144,7 +147,7 @@ export function mcp(token: string | null, method: string, params: Record<string,
         _meta: {
           "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
           "io.modelcontextprotocol/clientInfo": { name: "vitest", version: "0.0.0" },
-          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientCapabilities": clientCapabilities,
         },
       },
     }),
@@ -158,4 +161,20 @@ export async function callTool(token: string, name: string, args: Record<string,
   if (response.status !== 200) throw new Error(`tools/call ${name} returned ${response.status}: ${text}`);
   // `any` because each tool returns a different shape; the tests check the fields they need.
   return JSON.parse(text).result as { isError?: boolean; content: { text: string }[]; structuredContent?: any };
+}
+
+/**
+ * Sends one request as a client that supports MCP Tasks (step 14) and returns
+ * the JSON-RPC answer: its result, or its error.
+ */
+export async function asTasksClient(token: string, method: string, params: Record<string, unknown>, clientCapabilities: Record<string, unknown> = TASKS_CLIENT) {
+  const name = typeof params.name === "string" ? params.name : typeof params.taskId === "string" ? params.taskId : undefined;
+  const response = await mcp(token, method, params, name, clientCapabilities);
+  const text = await response.text();
+  try {
+    // `any` because each method answers with a different shape; the tests check the fields they need.
+    return { httpStatus: response.status, ...(JSON.parse(text) as { result?: any; error?: { code: number; message: string; data?: unknown } }) };
+  } catch {
+    throw new Error(`${method} returned ${response.status}: ${text}`);
+  }
 }

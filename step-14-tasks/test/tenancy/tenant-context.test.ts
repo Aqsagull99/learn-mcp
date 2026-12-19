@@ -45,6 +45,8 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   get_import_status: {},
   // Sales reports (step 13): the run gets the envelope built from the token, never an argument.
   start_sales_report: { year: 2026 },
+  // Step 14: the task tool takes only the year too; tasks/get takes only a task id.
+  generate_sales_report: { year: 2026 },
   get_report_status: {},
   approve_report: { report_id: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", decision: "approve" },
 };

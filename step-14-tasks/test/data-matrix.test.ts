@@ -317,6 +317,8 @@ const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
   get_import_status: [{}, { import_id: VICTIM_IMPORT_ID }],
   // Sales reports (step 13): the actor's own report of its own sales, then the victim's report by its id.
   start_sales_report: [{ year: 2026 }],
+  // Step 14: the same report as a task tool; without the Tasks extension it answers like start_sales_report.
+  generate_sales_report: [{ year: 2026 }],
   get_report_status: [{}, { report_id: VICTIM_REPORT_ID }],
   // The victim's waiting report, by its id: the actor is an admin, but only of its own company.
   approve_report: [{ report_id: VICTIM_REPORT_ID, decision: "approve" }],

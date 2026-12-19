@@ -127,6 +127,7 @@ describe("constraints", () => {
       "0012_company_playbook.sql",
       "0013_order_imports.sql",
       "0014_sales_reports.sql",
+      "0015_report_tasks.sql",
     ]);
   });
 });

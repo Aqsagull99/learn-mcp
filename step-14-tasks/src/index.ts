@@ -13,6 +13,7 @@ import { acceptInvitation, InvitationError } from "./members";
 import { registerOrderTools } from "./order-tools";
 import { acceptInvitationPage, consentPage, selectCompanyPage, signInPage } from "./pages";
 import { registerPolicyTools } from "./policy-tools";
+import { registerReportTasks } from "./report-tasks";
 import { registerReportTools } from "./report-tools";
 import { registerSalesTools } from "./sales-tools";
 import { registerSkills } from "./skills";
@@ -49,6 +50,8 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   registerImportStatusTool(server, ctx);
   // Yearly sales reports (step 13): the tool starts a Workflow run; the run builds the report in the background.
   registerReportTools(server, ctx);
+  // The same reports as MCP tasks (step 14): generate_sales_report, and tasks/get for clients with the Tasks extension.
+  registerReportTasks(server, ctx);
   // Search by meaning (step 8): the company's policies and product descriptions, with pgvector.
   registerPolicyTools(server, ctx);
   // Company settings (Neon, cached in KV) and members (Better Auth's tables in D1).

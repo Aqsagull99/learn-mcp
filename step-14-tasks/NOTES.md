@@ -52,6 +52,52 @@ Nothing that the Worker uses is shared with step 13, so step 13 stays live while
    - `npx cf deploy --dry-run` uploads nothing. It lists every binding with step 14's own resources: the `learn-mcp-step-14` Workflow, KV, the import queue, D1, both Hyperdrive configs and the step 14 URL.
    - Not deployed yet.
 
+5. **Read the Tasks docs and planned (2026-12-19, plan mode).** Claude read the MCP Tasks overview, the extension's spec (2026-07-28) and the client support matrix. In short:
+   - **Lifecycle:** the client calls a tool as usual, declaring `io.modelcontextprotocol/tasks` in its capabilities. The server may answer at once with a task (`resultType: "task"`, a `taskId`, `ttlMs` and `pollIntervalMs`). The client then polls `tasks/get`.
+   - **Statuses:** `working`, `input_required`, `completed`, `failed` and `cancelled`. The last three never change.
+   - **Result:** the result comes inside `tasks/get` once the task is `completed`. There is no `tasks/result` and no `tasks/list`. A tool whose work ended badly is still `completed`, with `isError`; `failed` is only for protocol errors.
+   - **Input and cancel:** `input_required` carries `inputRequests` (an elicitation form, say), answered with `tasks/update`. `tasks/cancel` stops a task.
+   - **Ownership:** every task call must check who is asking.
+   - **Client support (checked 2026-12-19):**
+     - The client matrix shows no Tasks support for Claude (web, Desktop, Code) or ChatGPT.
+     - The step README says Anthropic made Tasks generally available in Claude on 2026-11-24.
+     - I will check again when I test in each client.
+   - **SDK:** `@modelcontextprotocol/server` 2.4.0 has no runtime for Tasks, so the server side is written by hand. It follows the pattern the SDK's Skills extension uses: a capability, and one handler per method.
+   - **My decision:** a saved report that is waiting for an admin's approval is a `completed` task, whose result is the report. Approving it stays with `approve_report`.
+
+6. **Turned the Workflow into a task (2026-12-19, instruction 3).**
+   - **Spike first:** a throwaway test (deleted afterwards) checked three things on SDK 2.4.0. A `tasks/get` handler is accepted. A tool may answer with `resultType: "task"`; the SDK only adds an empty `content`. The client's capabilities are in `ctx.mcpReq.envelope`.
+   - **`src/report-tools.ts`:** the start and read logic moved into `startReport()`, `startedResult()`, `readReport()` and `reportResult()`. `start_sales_report` and `get_report_status` behave exactly as before; the step 13 tests still pass 20 of 20.
+   - **New `src/report-tasks.ts`:**
+     - It declares the Tasks extension.
+     - It adds `generate_sales_report`, which gives a Tasks client a task handle and any other client the same answer as `start_sales_report`.
+     - It adds a `tasks/get` handler.
+     - A task id is the `report_id`, which is also the Workflow run's id. The `sales_reports` row is the source of truth, so any copy of the Worker can answer.
+     - `taskFromReport()` maps each report status to a task status.
+     - Another company's task, another member's task and an unknown id all get the same "Task not found" (`-32602`). A client without the extension gets `-32021`.
+   - **Migration `0015_report_tasks.sql`:**
+     - adds an `updated_at` column, kept by a trigger, for the task's `lastUpdatedAt`;
+     - allows the statuses `awaiting_input` and `cancelled`, for instruction 4;
+     - requires a reason for a cancelled report too.
+
+     I applied it to both databases on the `step-14` branch with `npm run db:migrate:all -- .secrets.db-prod`.
+   - **Tests:**
+     - New `test/report-tasks.test.ts`: 18 of 18 pass.
+     - `generate_sales_report` was added to the data matrix and the cross-tenant suite, and a new cross-tenant test proves `tasks/get` refuses the other company's report: 32 of 32 pass.
+     - `TENANCY.md` has a row for the task methods.
+   - **Full suite:** the first run (about 28 minutes) passed 369 of 373. Four tests failed, and none of them found a bug in the new code:
+     - Three tests keep complete lists, which now needed the new tool or the new migration:
+       - `test/rate-limit.test.ts` lists every write tool;
+       - `test/tenancy/tenant-context.test.ts` lists every tool's input;
+       - `test/isolation.test.ts` lists every migration.
+
+       I added `generate_sales_report` and `0015_report_tasks.sql` to them.
+     - Step 13's whole-run test in `test/report-tools.test.ts` took 31 seconds under the full suite's load, past the 30-second default. It now gets 90 seconds, like the other whole-run tests.
+
+     After the fixes, those four files pass 43 of 43.
+   - `npx cf deploy --dry-run` lists the same bindings as before. Not deployed yet.
+   - **Pre-existing log noise:** test runs print "Engine was never started" and "instance.not_found" warnings. They come from the local Workflows engine when a test looks up a report that has no run. The unchanged step 13 tests print them too.
+
 ## Commands I learned
 
 - `npx cf auth activate bootcamp-2 .`: binds a Cloudflare login profile to this folder, so every `cf` command run here uses that account.
@@ -61,3 +107,4 @@ Nothing that the Worker uses is shared with step 13, so step 13 stays live while
 - `npm run db:connector-password -- .secrets.db-prod`: sets a new connector password on the branch. Every Hyperdrive config that uses the branch must then be updated.
 - `npx cf hyperdrive create --body <json>`: creates a Hyperdrive config. The body holds the database password, so it is never printed or committed. `"caching": { "disabled": true }` stops one company being served another company's cached rows.
 - `npx cf deploy --dry-run`: builds the Worker and lists its bindings without uploading anything.
+- `npx vitest run test/<file>.test.ts`: runs one test file, which is much quicker than the full suite while I work on one part.
