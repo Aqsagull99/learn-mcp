@@ -1,3 +1,4 @@
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
@@ -18,9 +19,13 @@ import {
   type ReportParams,
   reportSummarySchema,
 } from "./report-shapes";
+import { type ReportStatus, STATUSES, startOutput, type StatusOutput, statusOutput } from "./report-status-shapes";
+
+export type { ReportStatus, StatusOutput };
 import { END_REPORT_SQL } from "./sales-report-workflow";
 import { envelopeOf, forTenant, type TenantContext } from "./tenant";
 import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
+import { widgetUri } from "./widgets";
 
 /**
  * The report tools (step 13, instruction 4). start_sales_report records a
@@ -76,46 +81,11 @@ export const FIND_REPORT_SQL = `
   order by created_at desc
   limit 1`;
 
-const STATUSES = ["running", "awaiting_input", "awaiting_approval", "published", "rejected", "refused", "expired", "failed", "cancelled"] as const;
-export type ReportStatus = (typeof STATUSES)[number];
-
 /** Statuses after which nothing more will change. */
 const FINAL: ReportStatus[] = ["published", "rejected", "refused", "expired", "failed", "cancelled"];
 
 const reportIdInput = z.uuid("A report_id looks like 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed: the id start_sales_report returned.");
 
-const startOutput = z.object({
-  report_id: z.string().nullable().describe("Pass this to get_report_status to follow the report. Null when nothing was started yet."),
-  year: z.number().int().describe("The first month's year."),
-  period: z.string().describe("The months covered: '2026', or a range such as '2025-07 to 2026-12'."),
-  months: z.number().int(),
-  status: z
-    .enum(["running", "needs_confirmation"])
-    .describe("running: started. needs_confirmation: longer than a year; ask the user, then call again with confirmed: true."),
-});
-
-const statusOutput = z.object({
-  report_id: z.string(),
-  year: z.number().int(),
-  period: z.string().describe("The months the report covers: a year such as '2026', or a range such as '2025-07 to 2026-12'."),
-  status: z
-    .enum(STATUSES)
-    .describe(
-      "running: the months are being read. awaiting_input: a report longer than a year waits for the person who started it to confirm its size. " +
-        "awaiting_approval: the report is ready and waits for an admin's decision. " +
-        "published or rejected: an admin decided. refused, expired, failed or cancelled: it stopped; see error.",
-    ),
-  finished: z.boolean().describe("True when nothing more will change."),
-  current_step: z.string().nullable().describe("The step running now, for example 'read 2026-03'. Null once the report has stopped running."),
-  months_read: z.number().int().describe("How many of the report's months have been read."),
-  months_total: z.number().int().describe("How many months the report covers: 12 for a year, up to 24."),
-  error: z.string().nullable().describe("Why the report stopped, when it was refused, expired, failed or cancelled."),
-  next_step: z.string().describe("What the user can do now."),
-  started_at: z.string(),
-  started_by_you: z.boolean(),
-  summary: reportSummarySchema.nullable().describe("The finished report: totals by month, top products and customers. Null until it is saved."),
-});
-export type StatusOutput = z.infer<typeof statusOutput>;
 
 export interface ReportRow {
   report_id: string;
@@ -420,9 +390,12 @@ export async function reportResult(row: ReportRow, ctx: TenantContext) {
 export function registerReportTools(server: McpServer, ctx: TenantContext): void {
   const { orgId } = ctx;
 
-  server.registerTool(
+  registerAppTool(
+    server,
     "start_sales_report",
     {
+      // MCP Apps (step 14): hosts that support it show the report as the TaskStatus widget, progress first.
+      _meta: { ui: { resourceUri: widgetUri("task-status") } },
       title: "Start a sales report",
       description:
         "Starts building a sales report for one year, or a range of up to 24 months, of the signed-in user's company: revenue, orders and units by month, " +
@@ -520,12 +493,16 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
     },
   );
 
-  server.registerTool(
+  registerAppTool(
+    server,
     "get_report_status",
     {
+      // MCP Apps (step 14): hosts that support it show the report as the TaskStatus widget, progress first.
+      _meta: { ui: { resourceUri: widgetUri("task-status") } },
       title: "Check a sales report",
       description:
-        "Shows where a sales report started with start_sales_report is: the step it is on, any error with what to do next, " +
+        "Shows a sales report card: its progress while it is built, then the finished report. " +
+        "It says where a sales report started with start_sales_report is: the step it is on, any error with what to do next, " +
         "and, once it is ready, a short summary (revenue, orders and units for the year and by month, top products and customers). " +
         "Give the report_id, or leave it out for your latest report. You can see the reports you started; company admins can see every report in the company.",
       inputSchema: z

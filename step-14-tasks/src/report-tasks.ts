@@ -6,6 +6,7 @@ import {
   ProtocolErrorCode,
   type ServerContext,
 } from "@modelcontextprotocol/server";
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { CREATES } from "./order-tools";
@@ -26,6 +27,7 @@ import {
 } from "./report-tools";
 import { forTenant, type TenantContext } from "./tenant";
 import { safely } from "./tool-helpers";
+import { widgetUri } from "./widgets";
 
 /**
  * The sales report as an MCP task (step 14): the Tasks extension
@@ -207,9 +209,12 @@ const ACK = {};
 export function registerReportTasks(server: McpServer, ctx: TenantContext): void {
   server.server.registerCapabilities({ extensions: { [TASKS_EXTENSION]: {} } });
 
-  server.registerTool(
+  registerAppTool(
+    server,
     "generate_sales_report",
     {
+      // MCP Apps: the same TaskStatus widget as start_sales_report and get_report_status.
+      _meta: { ui: { resourceUri: widgetUri("task-status") } },
       title: "Generate a sales report",
       description:
         "Builds a sales report for one year, or a range of up to 24 months, of the signed-in user's company: revenue, orders and units by month, " +

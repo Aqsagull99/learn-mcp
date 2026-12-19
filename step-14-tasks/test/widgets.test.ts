@@ -74,7 +74,7 @@ describe("list_orders shows the OrdersTable widget", () => {
     expect(tool.description).toContain("orders table");
   });
 
-  it("exactly three tools show a widget, each its own", async () => {
+  it("exactly six tools show a widget: three for orders and sales, three for the sales report", async () => {
     const { tools } = await rpc("tools/list", {});
     const shown = Object.fromEntries(
       tools.filter((t: { _meta?: { ui?: unknown } }) => t._meta?.ui).map((t: { name: string; _meta: { ui: { resourceUri: string } } }) => [t.name, t._meta.ui.resourceUri]),
@@ -83,6 +83,10 @@ describe("list_orders shows the OrdersTable widget", () => {
       list_orders: widgetUri("orders-table"),
       get_sales_summary: widgetUri("sales-chart"),
       open_order_form: widgetUri("order-form"),
+      // Step 14: the TaskStatus widget, for every way of starting or following a report.
+      start_sales_report: widgetUri("task-status"),
+      generate_sales_report: widgetUri("task-status"),
+      get_report_status: widgetUri("task-status"),
     });
     // create_order has no widget of its own: the form calls it.
     const create = tools.find((t: { name: string }) => t.name === "create_order");
@@ -204,5 +208,49 @@ describe("list_orders keeps its result under the hosts' size cap", () => {
     const cursor = JSON.parse(atob(result.structuredContent.nextCursor!.replaceAll("-", "+").replaceAll("_", "/")));
     expect(cursor).toEqual({ d: "2026-03-01", id: kept.at(-1)!.order_id });
     expect(result.content[0].text).toContain(`Showing ${kept.length}`);
+  });
+});
+
+// Step 14, instruction 5: the TaskStatus widget shows a report's progress, then the report.
+describe("the TaskStatus widget", () => {
+  it("is built and asks the server only through get_report_status, with no domain of its own", () => {
+    const html = WIDGET_HTML["task-status"];
+    expect(html).toBeDefined();
+    // The one tool it calls while a report is built, through the host with the user's token.
+    expect(html).toContain("get_report_status");
+    // No other tool, and no address outside the host: the iframe's CSP would block it anyway.
+    for (const other of ["approve_report", "start_sales_report", "generate_sales_report"]) expect(html).not.toContain(`"${other}"`);
+    // React's error messages link to github.com; the widget itself names no server of ours or Neon's.
+    expect(html).not.toMatch(/https?:\/\/[a-z0-9.-]+\.(workers\.dev|neon\.tech)\b/i);
+  });
+
+  it("the report tools keep their output schemas, so the widget can rely on the same shape", async () => {
+    const { tools } = await rpc("tools/list", {});
+    const status = tools.find((t: { name: string }) => t.name === "get_report_status");
+    expect(status.description.startsWith("Shows a sales report card")).toBe(true);
+    expect(Object.keys(status.outputSchema.properties)).toEqual(
+      expect.arrayContaining(["status", "months_read", "months_total", "current_step", "period", "summary", "next_step"]),
+    );
+    const start = tools.find((t: { name: string }) => t.name === "start_sales_report");
+    expect(Object.keys(start.outputSchema.properties)).toEqual(expect.arrayContaining(["report_id", "status", "months", "period"]));
+    // generate_sales_report has no outputSchema (a task or a started report), so the widget reads either shape.
+    expect(tools.find((t: { name: string }) => t.name === "generate_sales_report").outputSchema).toBeUndefined();
+  });
+
+  it("gets the same answer the widget asks for every few seconds: the caller's own report, by id", async () => {
+    await seedSales(orgId);
+    const started = await callTool(token, "start_sales_report", { year: 2026 });
+    expect(started.structuredContent).toMatchObject({ status: "running", period: "2026", months: 12 });
+    // This is the call the widget makes with app.callServerTool while the report is built.
+    const polled = await callTool(token, "get_report_status", { report_id: started.structuredContent.report_id });
+    expect(polled.isError).toBeFalsy();
+    expect(polled.structuredContent).toMatchObject({ report_id: started.structuredContent.report_id, months_total: 12 });
+    expect(["running", "awaiting_approval"]).toContain(polled.structuredContent.status);
+
+    // Another company's user polling the same id gets "no report", never the report.
+    const outsider = await connect((await signUp("widgets-outsider")).cookie);
+    const theirs = await callTool(outsider, "get_report_status", { report_id: started.structuredContent.report_id });
+    expect(theirs.isError).toBe(true);
+    expect(JSON.stringify(theirs)).not.toContain(orgId);
   });
 });

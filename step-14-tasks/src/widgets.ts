@@ -11,6 +11,9 @@ const DESCRIPTIONS: Record<WidgetName, string> = {
   "orders-table": "Orders table: the company's individual orders, page by page, with a Load more button. Shown with list_orders.",
   "sales-chart": "Sales chart: the company's revenue by month (columns) or by product or customer (bars). Shown with get_sales_summary.",
   "order-form": "Order form: pick a customer and products, set quantities and record the order (it calls create_order through the host). Shown with open_order_form.",
+  "task-status":
+    "Sales report card: a report's progress (months read) while it is built, checking get_report_status every few seconds, then the finished report. " +
+    "Shown with start_sales_report, generate_sales_report and get_report_status.",
 };
 
 /**

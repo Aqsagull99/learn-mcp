@@ -129,6 +129,25 @@ Nothing that the Worker uses is shared with step 13, so step 13 stays live while
      - The test seeds now set `from_month`; the migration list and the query check list the new SQL.
    - **Full suite (about 35 minutes):** 394 of 396 passed. The two failures were step 13 whole-run tests in `test/sales-report.test.ts` that passed 30 seconds under the suite's load, the same problem as in item 6. I gave them 90 seconds, and both pass.
    - `npx cf deploy --dry-run` lists the same bindings as before. Not deployed yet.
+8. **The TaskStatus widget (2026-12-19, instruction 5).**
+   - **New widget `widgets/task-status/`** (React, built into one 455 KB HTML file like the other widgets). It shows one sales report:
+     - while the report is built: a progress bar of months read out of the report's length, and the step it is on;
+     - while a large report waits for its starter's OK: the size, and that nothing is read until then;
+     - once it is saved: revenue, orders and units, a column per month, and the top products and customers;
+     - when it stopped (cancelled, expired, failed and so on): the reason, and what to do next.
+   - **Which tools show it:** `start_sales_report`, `generate_sales_report` and `get_report_status`, through `_meta.ui.resourceUri` set with `registerAppTool`. `get_report_status`'s description now starts with "Shows a sales report card".
+   - **How it follows a report:** every 5 seconds, the same interval the server gives Tasks clients, it calls `get_report_status` with the report id through the host (`app.callServerTool`). The host sends that call with the user's own token, so the server checks the company again. Each answer schedules the next check, so slow answers never pile up. It stops when the report is ready or has stopped, skips checks while the chat is hidden, and gives up after 30 minutes with a "Check again" button.
+   - **No cancel button:** an MCP App can call tools, but not `tasks/cancel`, so cancelling stays with the client (or the model).
+   - **Shapes for the widget:** the result shapes of the report tools moved to a new `src/report-status-shapes.ts`, which imports only Zod (like `src/order-shapes.ts`). The widget imports their types without pulling server code into the browser, and the tools use the same schemas as their output schemas.
+   - **Tests (`test/widgets.test.ts`, 21 of 21):**
+     - the six tools that show a widget, and which widget each shows;
+     - the widget calls only `get_report_status`, and names no server of ours or Neon's;
+     - the output schemas the widget relies on;
+     - polling `get_report_status` returns the caller's own report, and another company's user gets "no report".
+
+     A test that rendered the widget's React code was not added, because no step has one. It has to be checked by eye in Claude after deploying.
+   - **Full suite (about 33 minutes):** 381 passed, 12 failed and 7 were skipped. None of the 12 failures were in report or widget tests. They were in draft orders, the connector role, imports, the rate limit and the query check, and every one was a lost connection to Neon ("cannot connect", "Connection terminated", "the database didn't answer"). The five files involved were run again on their own (the query check never loaded the first time): 40 of 40 pass.
+   - `npx cf deploy --dry-run` lists the same bindings as before. Not deployed yet.
 
 ## Commands I learned
 

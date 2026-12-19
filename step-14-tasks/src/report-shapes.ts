@@ -141,22 +141,9 @@ export const monthTotalsSchema = z.object({
 });
 export type MonthTotals = z.infer<typeof monthTotalsSchema>;
 
-/** The summary saved in sales_reports.summary and shown by get_report_status. Amounts in the company's currency. */
-export const reportSummarySchema = z.object({
-  year: z.number().int(),
-  // The range covered (step 14). Optional, because step 13's summaries don't have it: they cover their year.
-  from: z.string().optional(),
-  to: z.string().optional(),
-  revenue: z.number(),
-  orders: z.number().int(),
-  units: z.number().int(),
-  months: z.array(z.object({ month: z.string(), revenue: z.number(), orders: z.number().int(), units: z.number().int() })),
-  topProducts: z.array(z.object({ productId: z.number().int(), name: z.string(), units: z.number().int(), revenue: z.number() })),
-  topCustomers: z.array(z.object({ customerId: z.number().int(), name: z.string(), orders: z.number().int(), revenue: z.number() })),
-  productsSold: z.number().int(),
-  customersWhoBought: z.number().int(),
-});
-export type ReportSummary = z.infer<typeof reportSummarySchema>;
+// The summary's shape lives in report-status-shapes.ts, which imports only Zod, so the TaskStatus widget can use its type.
+import { type ReportSummary, reportSummarySchema } from "./report-status-shapes";
+export { type ReportSummary, reportSummarySchema } from "./report-status-shapes";
 
 /** The first day of a month and of the month after it, for a half-open range [from, to). */
 export function monthRange(year: number, month: number): { label: string; from: string; to: string } {
