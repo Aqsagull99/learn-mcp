@@ -1,0 +1,13 @@
+order_ref,order_date,customer,product,quantity,unit_price
+IMP-001,2026-11-02,Ravi Traders,Basmati Rice 5kg,3,1400
+IMP-001,2026-11-02,Ravi Traders,Black Tea 950g,2,
+IMP-002,2026-11-05,City Corner Store,Cooking Oil 5L,4,2800
+IMP-003,2026-11-09,hello@seaside.example,Iodized Salt 800g,50,
+IMP-003,2026-11-09,hello@seaside.example,Dish Soap 500ml,12,275.50
+IMP-004,2026-11-12,Indus Retail,Desi Ghee 1kg,two,2400
+IMP-005,2026-02-30,Green Valley Mart,Chickpeas 1kg,10,
+IMP-006,2027-01-15,Multan Daily Needs,Biscuits Family Pack,20,
+IMP-007,2026-11-20,Lahore Mega Mart,Basmati Rice 5kg,5,
+IMP-008,2026-11-21,Ravi Traders,Green Tea 250g,6,
+IMP-009,2026-11-25,Green Valley Mart,Cooking Oil 5L,2,-100
+IMP-010,2026-11-28,Indus Retail,Desi Ghee 1kg,1,2350
