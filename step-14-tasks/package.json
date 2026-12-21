@@ -19,7 +19,8 @@
     "db:seed-mine": "node scripts/seed-my-company.mjs",
     "db:connector-password": "node scripts/connector-password.mjs",
     "embed": "node scripts/embed.mjs",
-    "eval:retrieval": "node scripts/eval-retrieval.mjs"
+    "eval:retrieval": "node scripts/eval-retrieval.mjs",
+    "tasks:client": "node scripts/tasks-client.mjs"
   },
   "dependencies": {
     "@better-auth/cimd": "1.7.29",
