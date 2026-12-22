@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import type { Client } from "pg";
 import { z } from "zod";
 import { type CreateOrderArgs, type CreatedOrder, createdOrderSchema, listOrdersOutput, type Order, type OrderFormData, orderFormOutput, salesSummaryOutput } from "./order-shapes";
+import { emitOrderEvents, publishOutboxEvents } from "./event-outbox";
 import { IN_RANGE, QUESTIONS } from "./questions";
 import { forTenant, type TenantContext } from "./tenant";
 import { writeLimit } from "./rate-limit";
@@ -276,8 +277,9 @@ export async function recordOrder(ctx: TenantContext, { customer, items }: Creat
   // The server's date, not the model's: an order is recorded on the day it is made.
   const orderDate = new Date().toISOString().slice(0, 10);
 
-  // One transaction, with the company set: if any step fails, nothing from this order is kept.
-  return forTenant(ctx, async (client) => {
+  // One transaction, with the company set: the order, its lines and its events
+  // commit together, or none of them is kept.
+  const { order, events } = await forTenant(ctx, async (client) => {
     const buyer = await findCustomer(client, orgId, customer);
 
     // Every product at once, in the caller's company only, with its price now.
@@ -316,8 +318,14 @@ export async function recordOrder(ctx: TenantContext, { customer, items }: Creat
       return { line_no: l.line_no, product: l.product.name, quantity: l.quantity, unit_price: unitPrice, line_total: Math.round(unitPrice * l.quantity * 100) / 100 };
     });
     const total = Math.round(orderItems.reduce((sum, l) => sum + l.line_total, 0) * 100) / 100;
-    return { order_id: orderId, order_date: orderDate, customer: buyer.name, items: orderItems, total };
+    const saved = { order_id: orderId, order_date: orderDate, customer: buyer.name, items: orderItems, total };
+    // Transactional outbox: saved with the order, sent to the queue only after the commit.
+    const emitted = await emitOrderEvents(client, ctx, saved);
+    return { order: saved, events: emitted };
   });
+  // A failed send does not fail the order: the row stays unpublished for the sweep.
+  await publishOutboxEvents(ctx, events);
+  return order;
 }
 
 /** The reply text for a recorded order, the same from create_order and submit_draft. */
@@ -355,6 +363,7 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
         "get_company_settings). Every page also says how many orders match and " +
         "their revenue. If nextCursor is not null and the user wants more, call again with the same filters and that " +
         "cursor. The table has its own 'Load more' button, so summarise in your reply instead of repeating every order. " +
+        "When an order.created event arrives, call this with from and to set to its order_date and customer set to its customer to show that order. " +
         "Not for totals, trends, rankings or charts: use get_sales_summary. Not for entering an order: use open_order_form.",
       inputSchema: z
         .object({

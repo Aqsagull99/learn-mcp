@@ -7,6 +7,9 @@ import { registerAccountTools } from "./account-tools";
 import { type Auth, createAuth } from "./auth";
 import { registerCompanyTools } from "./company-tools";
 import { registerDraftTools } from "./draft-tools";
+import { consumeEventQueue } from "./event-consumer";
+import { EVENTS_DEAD_LETTER_QUEUE, EVENTS_QUEUE, sweepOutbox } from "./event-outbox";
+import { registerEvents } from "./events";
 import { consumeQueue } from "./import-consumer";
 import { registerImportStatusTool, registerImportTools } from "./import-tools";
 import { acceptInvitation, InvitationError } from "./members";
@@ -65,6 +68,8 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   registerWidgets(server);
   // Skills over MCP (step 10): playbooks that teach the model to use these tools for a whole job.
   registerSkills(server, ctx);
+  // Events (step 15): events/list, events/poll and webhook subscribe/unsubscribe.
+  registerEvents(server, ctx);
   return server;
 }
 
@@ -178,9 +183,19 @@ export default {
     return new Response("Not found", { status: 404 });
   },
 
-  // Bulk order imports (step 12): batches from the import queue and its
-  // dead-letter queue, told apart by batch.queue (src/import-consumer.ts).
+  // Two kinds of background work, told apart by batch.queue:
+  //   - events (step 15): references to outbox events, delivered to webhooks.
+  //   - bulk order imports (step 12): whole orders, written to Neon.
   async queue(batch, env): Promise<void> {
+    if (batch.queue === EVENTS_QUEUE || batch.queue === EVENTS_DEAD_LETTER_QUEUE) {
+      await consumeEventQueue(batch, env);
+      return;
+    }
     await consumeQueue(batch, env);
+  },
+
+  // Events (step 15): re-publish outbox rows whose queue send failed after commit.
+  async scheduled(_controller, env): Promise<void> {
+    await sweepOutbox(env.DB);
   },
 } satisfies ExportedHandler<Env>;

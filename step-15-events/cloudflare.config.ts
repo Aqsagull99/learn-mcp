@@ -2,6 +2,7 @@ import { bindings, defineConfig, exports, triggers } from "cf/config";
 // Imported as a module (not a path string) so the generated types know what the
 // Worker exports, which the tests use through exports.default from cloudflare:workers.
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
+import type { EventQueueMessage } from "./src/event-outbox.ts";
 import type { ImportMessage } from "./src/import-shapes.ts";
 
 // Step 15's Worker. Every resource id below belongs to this step only, so the
@@ -69,11 +70,39 @@ export default defineConfig({
         maxRetries: 5,
         retryDelay: 30,
       }),
+      // Events (step 15): each message is a reference to one outbox event. The
+      // consumer reads the event from the company's database and POSTs it to
+      // matching webhook subscriptions, one event at a time so a slow endpoint
+      // doesn't stall unrelated events. A failed delivery retries, then goes to
+      // its own dead-letter queue; the event stays in the outbox for replay.
+      triggers.queue({
+        name: "learn-mcp-step-15-events",
+        maxBatchSize: 10,
+        maxBatchTimeout: 5,
+        maxConcurrency: 1,
+        maxRetries: 3,
+        retryDelay: 10,
+        deadLetterQueue: "learn-mcp-step-15-events-dlq",
+      }),
+      triggers.queue({
+        name: "learn-mcp-step-15-events-dlq",
+        maxBatchSize: 10,
+        maxBatchTimeout: 5,
+        maxRetries: 3,
+        retryDelay: 30,
+      }),
+      // The outbox sweep (step 15): every 5 minutes, re-publish events whose
+      // post-commit queue send failed, so a send failure after commit never
+      // loses an event.
+      triggers.scheduled({ schedule: "*/5 * * * *" }),
     ],
     env: {
       // The producer side: bulk_import_orders sends batches with
       // env.ORDER_IMPORTS.sendBatch(...), typed with the message schema in src/import-shapes.ts.
       ORDER_IMPORTS: bindings.queue<ImportMessage>({ name: "learn-mcp-step-15-order-imports" }),
+      // Events (step 15): recordOrder sends one message per outbox event after
+      // the order commits, typed with the schema in src/event-outbox.ts.
+      EVENTS: bindings.queue<EventQueueMessage>({ name: "learn-mcp-step-15-events" }),
       // The report Workflow, as env.SALES_REPORTS: the tools create runs with
       // env.SALES_REPORTS.create(...) and look them up with .get(id), and the
       // tests reach it here to watch a run (introspectWorkflowInstance).

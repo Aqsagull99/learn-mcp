@@ -20,7 +20,8 @@
     "db:connector-password": "node scripts/connector-password.mjs",
     "embed": "node scripts/embed.mjs",
     "eval:retrieval": "node scripts/eval-retrieval.mjs",
-    "tasks:client": "node scripts/tasks-client.mjs"
+    "tasks:client": "node scripts/tasks-client.mjs",
+    "events:client": "node scripts/events-client.mjs"
   },
   "dependencies": {
     "@better-auth/cimd": "1.7.29",

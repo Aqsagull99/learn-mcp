@@ -222,6 +222,7 @@ export function registerReportTasks(server: McpServer, ctx: TenantContext): void
         "the client follows until the report is ready; otherwise it answers at once with a report_id to follow with get_report_status. " +
         "A report longer than 12 months asks the user to confirm its size first. " +
         "It is the same report as start_sales_report. Once ready, a report waits for an admin of the company to approve it with approve_report. " +
+        "When a sales.threshold_reached event arrives for a month, call this with from set to that month and months: 1 to start the month's report. " +
         `For a quick answer to one question, use answer_business_question or get_sales_summary instead. At most ${MAX_RUNNING_REPORTS} of your reports can run at once.`,
       inputSchema: startInput,
       // No outputSchema: the answer is either a started report (no Tasks) or, read

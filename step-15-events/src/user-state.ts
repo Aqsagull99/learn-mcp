@@ -68,6 +68,31 @@ export const DEFAULT_WRITE_CALLS_PER_MINUTE = 20;
 /** The answer to "may this person make one more write call now?" */
 export type WriteSlot = { ok: true; limit: number; remaining: number } | { ok: false; limit: number; retryAfterSeconds: number; retryAt: string };
 
+/** One webhook subscription kept in the person's own UserState (step 15). */
+export interface WebhookSubscription {
+  /** Server-derived id: stable for (company, person, url, event name, arguments). */
+  id: string;
+  name: string;
+  argumentsJson: string;
+  url: string;
+  /** Client-supplied whsec_ signing secret. Kept only in this tenant's object. */
+  secret: string;
+  /** Event stream position when this subscription started; older events are not delivered. */
+  startCursor: string;
+  createdAt: number;
+  /** Epoch ms after which the subscription expires, or null when it does not. */
+  refreshBefore: number | null;
+}
+
+/** What subscribeWebhook writes. */
+export type WebhookSubscriptionInput = Omit<WebhookSubscription, "createdAt">;
+
+/** Whether an event still needs to be sent to one subscription, and its stable webhook-id. */
+export type DeliveryStart = { state: "delivered" } | { state: "abandoned" } | { state: "pending"; webhookId: string };
+
+/** What happened to one webhook attempt: accepted, retry later, or a permanent failure. */
+export type DeliveryOutcome = "delivered" | "retry" | "abandoned";
+
 export class UserState extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -94,6 +119,24 @@ export class UserState extends DurableObject<Env> {
       );
       CREATE TABLE IF NOT EXISTS write_calls (
         at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS event_subscriptions (
+        id             TEXT PRIMARY KEY,
+        name           TEXT NOT NULL,
+        arguments_json TEXT NOT NULL,
+        url            TEXT NOT NULL,
+        secret         TEXT NOT NULL,
+        start_cursor   TEXT NOT NULL,
+        created_at     INTEGER NOT NULL,
+        refresh_before INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS event_deliveries (
+        subscription_id TEXT NOT NULL,
+        event_id        TEXT NOT NULL,
+        webhook_id      TEXT NOT NULL,
+        delivered_at    INTEGER,
+        abandoned_at    INTEGER,
+        PRIMARY KEY (subscription_id, event_id)
       )`);
   }
 
@@ -243,6 +286,143 @@ export class UserState extends DurableObject<Env> {
     else this.ctx.storage.sql.exec("UPDATE draft SET submitting_until = NULL WHERE id = 1");
   }
 
+  // ---------- event webhook subscriptions (step 15) ----------
+  //
+  // Subscriptions and the per-subscription delivery ledger live in the person's
+  // own UserState: one place per (company, person), named by the tenant module
+  // from the verified token. A company-wide event finds subscribers by listing
+  // the company's current members from D1 and asking each member's object.
+
+  /**
+   * Adds or refreshes a webhook subscription. Idempotent on the derived id:
+   * a refresh updates the URL/secret/TTL and keeps the original start cursor
+   * while the subscription is still live. An expired subscription starts fresh.
+   */
+  subscribeWebhook(caller: StateOwner, input: WebhookSubscriptionInput, now = Date.now()): WebhookSubscription {
+    this.checkOwner(caller);
+    const sql = this.ctx.storage.sql;
+    const existing = sql
+      .exec<{ start_cursor: string; created_at: number; refresh_before: number | null }>(
+        "SELECT start_cursor, created_at, refresh_before FROM event_subscriptions WHERE id = ?",
+        input.id,
+      )
+      .toArray()[0];
+    const live = existing != null && (existing.refresh_before == null || existing.refresh_before > now);
+    const startCursor = live ? existing.start_cursor : input.startCursor;
+    const createdAt = live ? existing.created_at : now;
+    sql.exec(
+      `INSERT INTO event_subscriptions (id, name, arguments_json, url, secret, start_cursor, created_at, refresh_before)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         name = excluded.name,
+         arguments_json = excluded.arguments_json,
+         url = excluded.url,
+         secret = excluded.secret,
+         start_cursor = excluded.start_cursor,
+         refresh_before = excluded.refresh_before`,
+      input.id,
+      input.name,
+      input.argumentsJson,
+      input.url,
+      input.secret,
+      startCursor,
+      createdAt,
+      input.refreshBefore,
+    );
+    return { ...input, startCursor, createdAt };
+  }
+
+  /** Active webhook subscriptions for one event name. Expired ones are removed (and their ledger). */
+  subscriptionsFor(caller: StateOwner, name: string, now = Date.now()): WebhookSubscription[] {
+    this.checkOwner(caller);
+    const sql = this.ctx.storage.sql;
+    const expired = sql
+      .exec<{ id: string }>("SELECT id FROM event_subscriptions WHERE refresh_before IS NOT NULL AND refresh_before <= ?", now)
+      .toArray();
+    for (const row of expired) {
+      sql.exec("DELETE FROM event_deliveries WHERE subscription_id = ?", row.id);
+      sql.exec("DELETE FROM event_subscriptions WHERE id = ?", row.id);
+    }
+    return sql
+      .exec<{
+        id: string;
+        name: string;
+        arguments_json: string;
+        url: string;
+        secret: string;
+        start_cursor: string;
+        created_at: number;
+        refresh_before: number | null;
+      }>("SELECT id, name, arguments_json, url, secret, start_cursor, created_at, refresh_before FROM event_subscriptions WHERE name = ? ORDER BY id", name)
+      .toArray()
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        argumentsJson: row.arguments_json,
+        url: row.url,
+        secret: row.secret,
+        startCursor: row.start_cursor,
+        createdAt: row.created_at,
+        refreshBefore: row.refresh_before,
+      }));
+  }
+
+  /** Removes one subscription (and its ledger). Says whether it existed. */
+  removeWebhook(caller: StateOwner, id: string): boolean {
+    this.checkOwner(caller);
+    const sql = this.ctx.storage.sql;
+    const existed = sql.exec("SELECT id FROM event_subscriptions WHERE id = ?", id).toArray().length > 0;
+    sql.exec("DELETE FROM event_deliveries WHERE subscription_id = ?", id);
+    sql.exec("DELETE FROM event_subscriptions WHERE id = ?", id);
+    return existed;
+  }
+
+  /**
+   * Reserves a webhook-id for (subscription, event). The first attempt creates
+   * a random id; a retry reuses it, so a receiver can deduplicate. Once marked
+   * delivered, later duplicate deliveries return "delivered" and are skipped.
+   */
+  beginDelivery(caller: StateOwner, subscriptionId: string, eventId: string): DeliveryStart {
+    this.checkOwner(caller);
+    const sql = this.ctx.storage.sql;
+    const row = sql
+      .exec<{ webhook_id: string; delivered_at: number | null; abandoned_at: number | null }>(
+        "SELECT webhook_id, delivered_at, abandoned_at FROM event_deliveries WHERE subscription_id = ? AND event_id = ?",
+        subscriptionId,
+        eventId,
+      )
+      .toArray()[0];
+    if (row) {
+      if (row.delivered_at != null) return { state: "delivered" };
+      if (row.abandoned_at != null) return { state: "abandoned" };
+      return { state: "pending", webhookId: row.webhook_id };
+    }
+    const webhookId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
+    sql.exec(
+      "INSERT INTO event_deliveries (subscription_id, event_id, webhook_id, delivered_at, abandoned_at) VALUES (?, ?, ?, NULL, NULL)",
+      subscriptionId,
+      eventId,
+      webhookId,
+    );
+    return { state: "pending", webhookId };
+  }
+
+  /**
+   * Records an attempt's outcome. A retry leaves the row pending, so the next
+   * attempt reuses the same webhook-id; delivered and abandoned are final.
+   */
+  finishDelivery(caller: StateOwner, subscriptionId: string, eventId: string, outcome: DeliveryOutcome, now = Date.now()): void {
+    this.checkOwner(caller);
+    if (outcome === "retry") return;
+    const column = outcome === "delivered" ? "delivered_at" : "abandoned_at";
+    this.ctx.storage.sql.exec(
+      `UPDATE event_deliveries SET ${column} = ? WHERE subscription_id = ? AND event_id = ? AND delivered_at IS NULL AND abandoned_at IS NULL`,
+      now,
+      subscriptionId,
+      eventId,
+    );
+  }
+
   // ---------- clean-up ----------
 
   /**
@@ -318,4 +498,13 @@ export function ownerOf(ctx: TenantContext): StateOwner {
  */
 export function userStateFor(ctx: TenantContext) {
   return exports.UserState.getByName(tenantObjectName(ctx));
+}
+
+/**
+ * Another member's UserState in the same company, only for background fan-out
+ * (the event consumer). The company still comes from the verified context; the
+ * member id comes from the company's own D1 membership list, never from input.
+ */
+export function userStateForMember(ctx: TenantContext, userId: string) {
+  return exports.UserState.getByName(tenantObjectName({ ...ctx, userId }));
 }

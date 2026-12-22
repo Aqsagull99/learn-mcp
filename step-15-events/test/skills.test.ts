@@ -115,7 +115,7 @@ describe("the company-playbook skill and update_company_playbook", () => {
   it("isn't listed until an admin sets a playbook, and then is", async () => {
     const { token: admin } = await newCompany("playbook-new");
     const before = await rpcAs(admin, "skills/list", {});
-    expect(before.result.skills.map((s: { uri: string }) => s.uri)).toEqual([SKILL_URI]);
+    expect(before.result.skills.map((s: { uri: string }) => s.uri).sort()).toEqual([SKILL_URI, "skill://event-response/SKILL.md"].sort());
     expect((await rpcAs(admin, "skills/get", { uri: PLAYBOOK_URI })).error?.code).toBe(-32602);
 
     const saved = await call(admin, PLAYBOOK);

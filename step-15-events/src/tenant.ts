@@ -281,3 +281,20 @@ export async function resolveBackgroundTenant(db: D1Database, envelope: TenantEn
   if (tier === "enterprise") dedicatedBinding.set(ctx, row?.binding ?? "");
   return { ctx, authority: { member, role } };
 }
+
+/**
+ * A context for scheduled work that has no person behind it (the event outbox
+ * sweep). It still opens only that company's database, with row-level security
+ * set to that company; its service userId is never used as the author of an
+ * event (the outbox row keeps the original user's envelope).
+ */
+export async function resolveServiceTenant(db: D1Database, orgId: string, requestId: string): Promise<TenantContext> {
+  const row = await db
+    .prepare(`select "tier" as tier, "database_binding" as binding from "tenants" where "org_id" = ?`)
+    .bind(orgId)
+    .first<{ tier: string | null; binding: string | null }>();
+  const tier: Tier = row?.tier === "enterprise" ? "enterprise" : "shared";
+  const ctx: TenantContext = Object.freeze({ orgId, userId: "service:events", role: "member", tier, requestId });
+  if (tier === "enterprise") dedicatedBinding.set(ctx, row?.binding ?? "");
+  return ctx;
+}
