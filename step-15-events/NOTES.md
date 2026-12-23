@@ -1,6 +1,7 @@
 # Step 15 notes: Events
 
 **Live MCP server:** `https://learn-mcp-step-15.aqsa-gull-dev-ai99-210.workers.dev/mcp` (deployed 2026-12-22)
+**Defence video:** [ADD YOUR VIDEO LINK]
 
 ## This step's own resources
 
@@ -92,7 +93,7 @@ Tested the deployed server in both clients through the read-only `list_recent_ev
 
 - **Claude (claude.ai, "step 15 stockroom" connector):** saved settings to currency PKR, fiscal year starting July, sales threshold 1,000, and recorded order #310 for Madina Cash & Carry (7 x Sugar 1kg = PKR 1,155). `list_recent_events` (limit 5) returned `sales.threshold_reached` (month 2026-12, total 1,155, threshold 1,000) and `order.created` (order #310, total 1,155). Screenshot: `claude.png`.
 - **ChatGPT (custom connector):** saved the same settings and recorded order #311 for Madina Cash & Carry (7 x Sugar 1kg = PKR 1,155). `list_recent_events` (limit 5) returned `sales.threshold_reached` (2026-12, total 1,155) and `order.created` (order #311). Screenshot: `chatgpt.png`.
-- **Gap to know:** both results came from the fallback tool, not from a push or webhook subscription in the client. The deployed smoke test (`npm run events:client`) covers poll and webhook delivery directly.
+- **Gap to know:** both results came from the fallback tool, not from a push or webhook subscription in the client. The deployed smoke test (`npm run events:client`) covers poll and `list_recent_events`; webhook delivery is verified in the mocked tests.
 
 ## Commands I learned
 
@@ -104,3 +105,13 @@ Tested the deployed server in both clients through the read-only `list_recent_ev
 - `npx cf hyperdrive create --body <json>`: creates a Hyperdrive config. The body holds the database password, so it is never printed or committed. `"caching": { "disabled": true }` stops one company being served another company's cached rows.
 - `npx cf deploy --dry-run`: builds the Worker and lists its bindings without uploading anything.
 - `npx vitest run test/<file>.test.ts`: runs one test file, which is much quicker than the full suite while I work on one part.
+
+## Practice questions
+
+Answers: 1 B, 2 A, 3 D, 4 C, 5 B, 6 A, 7 D, 8 C, 9 B, 10 D, 11 A, 12 B, 13 A, 14 C, 15 D
+
+## Reflection
+
+- **What I learned:** I learned how MCP Events notify clients about business changes. I understood event payloads, transactional outbox, Queues, Durable Objects, webhook delivery, event IDs and tenant isolation.
+- **What was difficult and how I solved it:** Understanding event delivery and preventing duplicate or cross-company events was challenging. I studied the event flow, reviewed the tests and understood how the Queue, tenant checks and delivery ledger work together.
+- **What I will learn next:** I want to learn more about webhook security, DNS rebinding, SSRF protection and how to verify real webhook delivery in production.
