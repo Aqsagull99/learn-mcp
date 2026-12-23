@@ -86,6 +86,14 @@ Nothing that the Worker uses is shared with step 14, so step 14 stays live while
 - **The threshold event and its once-per-month dedupe** live in Neon with the rest of the company's business data: `company_settings` already holds the threshold, and inserting the event in the same transaction as the order means the check sees the order's own lines and cannot double-fire race-free. The trade-off is that the threshold query runs on every order that writes to the outbox (small, indexed by the existing order table) and changing the threshold affects only future crossings, not events already written.
 - **Limitation to revisit:** URL validation checks the hostname syntactically at subscribe and before each send, but it does not resolve DNS and pin the IP at connect time, so a DNS-rebinding host that passes the name check could in theory resolve to a private address. A production server would need a resolver check in front of `fetch`. Also, `events/stream` push is not advertised; only `poll` and `webhook` are offered.
 
+## Client testing (2026-12-23)
+
+Tested the deployed server in both clients through the read-only `list_recent_events` fallback. Per the [client support matrix](https://modelcontextprotocol.io/extensions/client-matrix), Claude does not support Events yet and ChatGPT supports webhook delivery only, so neither client showed a pushed Events subscription; both read the same events on request.
+
+- **Claude (claude.ai, "step 15 stockroom" connector):** saved settings to currency PKR, fiscal year starting July, sales threshold 1,000, and recorded order #310 for Madina Cash & Carry (7 x Sugar 1kg = PKR 1,155). `list_recent_events` (limit 5) returned `sales.threshold_reached` (month 2026-12, total 1,155, threshold 1,000) and `order.created` (order #310, total 1,155). Screenshot: `claude.png`.
+- **ChatGPT (custom connector):** saved the same settings and recorded order #311 for Madina Cash & Carry (7 x Sugar 1kg = PKR 1,155). `list_recent_events` (limit 5) returned `sales.threshold_reached` (2026-12, total 1,155) and `order.created` (order #311). Screenshot: `chatgpt.png`.
+- **Gap to know:** both results came from the fallback tool, not from a push or webhook subscription in the client. The deployed smoke test (`npm run events:client`) covers poll and webhook delivery directly.
+
 ## Commands I learned
 
 - `npx cf auth activate bootcamp-2 .`: binds a Cloudflare login profile to this folder, so every `cf` command run here uses that account.
