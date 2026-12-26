@@ -6,17 +6,19 @@ import {
   createScheduledController,
   getQueueResult,
 } from "cloudflare:test";
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENTS_DEAD_LETTER_QUEUE, EVENTS_QUEUE, eventQueueMessageSchema, type EventQueueMessage } from "../src/event-outbox";
 import { EVENTS_EXTENSION } from "../src/events";
-import { emitOrderEvents } from "../src/event-outbox";
+import { emitOrderEvents, publishOutboxEvents } from "../src/event-outbox";
 import worker from "../src/index";
+import { INSERT_ORDER_ITEMS_SQL, INSERT_ORDER_SQL } from "../src/order-tools";
 import { forTenant, resolveTenant } from "../src/tenant";
 import { checkWebhookUrl, decodeWebhookSecret } from "../src/webhook";
 import { seedSales } from "./fixture";
-import { callTool, companyOf, connect, mcp, signUp } from "./oauth";
+import { callTool, companyOf, connect, mcp, ORIGIN, signUp } from "./oauth";
 import { asDedicatedOwnerFor, asOwnerFor } from "./test-env";
+import { echoChallenge, withWillingEndpoint } from "./webhook-endpoint";
 
 type Owner = typeof asOwnerFor;
 
@@ -114,7 +116,8 @@ async function mcpCall(token: string, method: string, params: Record<string, unk
   }
 }
 
-const subscribe = (token: string, eventName: string, url: string, signingSecret: string, extra: Record<string, unknown> = {}) =>
+/** events/subscribe with whatever the callback endpoint answers right now. */
+const subscribeRaw = (token: string, eventName: string, url: string, signingSecret: string, extra: Record<string, unknown> = {}) =>
   mcpCall(token, "events/subscribe", {
     name: eventName,
     arguments: {},
@@ -122,6 +125,9 @@ const subscribe = (token: string, eventName: string, url: string, signingSecret:
     cursor: null,
     ...extra,
   });
+
+/** events/subscribe with an endpoint that accepts the verification challenge. */
+const subscribe = (...args: Parameters<typeof subscribeRaw>) => withWillingEndpoint(() => subscribeRaw(...args));
 
 /** Checks a Standard Webhooks signature the way a receiver would. */
 async function verifySignature(signingSecret: string, webhookId: string, timestamp: string, body: string, header: string) {
@@ -183,6 +189,49 @@ describe("outbox and events", () => {
       expect(event.inputSchema.type).toBe("object");
       expect(event.payloadSchema.type).toBe("object");
     }
+  });
+
+  it("advertises events where ChatGPT looks for it, with server/discover and with initialize", async () => {
+    const { token } = await newCompany("events-chatgpt");
+    const discovered = await mcpCall(token, "server/discover", {});
+    expect(discovered.result.capabilities.events).toEqual({});
+
+    // ChatGPT may also speak an older protocol version, which starts with initialize and sends no _meta.
+    const older = async (method: string, params: Record<string, unknown>) => {
+      const response = await exports.default.fetch(`${ORIGIN}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${token}`,
+          ...(method === "initialize" ? {} : { "mcp-protocol-version": "2025-03-26" }),
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      const text = await response.text();
+      // An older client may get its answer as one server-sent event.
+      const data = text.split("\n").find((line) => line.startsWith("data: {"));
+      return JSON.parse(data ? data.slice("data: ".length) : text) as { result?: any; error?: { code: number; message: string } };
+    };
+    const started = await older("initialize", {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "older-client", version: "0.0.0" },
+    });
+    expect(started.result.capabilities.events).toEqual({});
+    const listed = await older("events/list", {});
+    expect(listed.error).toBeUndefined();
+    expect(listed.result.events.map((e: { name: string }) => e.name)).toEqual(["order.created", "sales.threshold_reached"]);
+
+    const params = {
+      name: "order.created",
+      arguments: {},
+      delivery: { mode: "webhook", url: "https://hooks.example.com/chatgpt", secret: secret() },
+      cursor: null,
+    };
+    const subscribed = await withWillingEndpoint(() => older("events/subscribe", params));
+    expect(subscribed.error).toBeUndefined();
+    expect(subscribed.result.id).toMatch(/^sub_/);
   });
 
   it("writes order.created in the same transaction and queues a reference with the tenant envelope", async () => {
@@ -255,6 +304,54 @@ describe("outbox and events", () => {
     expect(sent.map((m) => m.eventId).sort()).toEqual(rows.map((r) => r.event_id).sort());
   });
 
+  it("fires sales.threshold_reached when two orders at the same moment cross it only together", async () => {
+    const company = await newCompany("events-threshold-race", { threshold: 1000 });
+    captureEvents();
+    const today = new Date().toISOString().slice(0, 10);
+    /** Records 2 x Cake (600) and its events, waits before committing, then publishes, as recordOrder does. */
+    const orderThen = async (requestId: string, beforeCommit: () => Promise<void>) => {
+      const ctx = await resolveTenant(env.DB, { sub: company.userId, org_id: company.orgId }, requestId);
+      const events = await forTenant(ctx, async (client) => {
+        const { rows } = await client.query<{ order_id: number }>(INSERT_ORDER_SQL, [company.orgId, 1, today, company.userId]);
+        await client.query(INSERT_ORDER_ITEMS_SQL, [company.orgId, rows[0].order_id, [1], [4], [2]]);
+        const saved = await emitOrderEvents(client, ctx, { order_id: rows[0].order_id, order_date: today, customer: "Shop A", total: 600 });
+        await beforeCommit();
+        return saved;
+      });
+      await publishOutboxEvents(ctx, events);
+    };
+
+    let firstEmitted = () => {};
+    const emitted = new Promise<void>((resolve) => (firstEmitted = resolve));
+    // The first order stays uncommitted while the second one runs.
+    const first = orderThen("req_first", async () => {
+      firstEmitted();
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+    });
+    await emitted;
+    const second = orderThen("req_second", async () => {});
+    await Promise.all([first, second]);
+
+    const reached = (await outboxOf(company)).filter((row) => row.name === "sales.threshold_reached");
+    expect(reached.map((row) => row.payload)).toEqual([{ month: today.slice(0, 7), total: 1200, threshold: 1000 }]);
+  });
+
+  it("never moves a poll cursor past the events it returned", async () => {
+    const company = await newCompany("events-poll-cursor", { threshold: 300 });
+    captureEvents();
+    // One order writes order.created, then sales.threshold_reached: the stream's head is not the polled event.
+    await callTool(company.token, "create_order", { customer: "Shop A", items: [{ product: "Cake", quantity: 1 }] });
+    const [created, reached] = await outboxOf(company);
+    expect([created.name, reached.name]).toEqual(["order.created", "sales.threshold_reached"]);
+
+    const polled = await mcpCall(company.token, "events/poll", { name: "order.created", arguments: {}, cursor: "0" });
+    expect(polled.result.events).toHaveLength(1);
+    expect(polled.result.cursor).toBe(created.event_seq);
+    // Nothing new: the cursor stays where the client had it.
+    const quiet = await mcpCall(company.token, "events/poll", { name: "order.created", arguments: {}, cursor: created.event_seq });
+    expect(quiet.result).toMatchObject({ events: [], cursor: created.event_seq, hasMore: false });
+  });
+
   it("polls events after a client-owned cursor", async () => {
     const company = await newCompany("events-poll");
     captureEvents();
@@ -325,7 +422,7 @@ describe("outbox and events", () => {
   it("keeps an event whose post-commit queue send fails and publishes it from the scheduled sweep", async () => {
     const company = await newCompany("events-sweep");
     const sent: EventQueueMessage[] = [];
-    const send = vi
+    vi
       .spyOn(env.EVENTS, "send")
       .mockRejectedValueOnce(new Error("queue unavailable"))
       .mockImplementation(async (body) => {
@@ -339,10 +436,10 @@ describe("outbox and events", () => {
 
     await worker.scheduled(createScheduledController({ cron: "*/5 * * * *", scheduledTime: Date.now() }), env);
 
-    expect(send).toHaveBeenCalledTimes(2);
     const rows = await outboxOf(company);
     expect(rows[0].published_at).not.toBeNull();
-    expect(sent).toEqual([{ v: 1, kind: "event", tenant: expect.objectContaining({ orgId: company.orgId, userId: company.userId }), eventId: rows[0].event_id }]);
+    // The sweep walks every company, so an earlier test's pending event may go out too. This company's goes once.
+    expect(sent.filter((message) => message.tenant.orgId === company.orgId)).toEqual([{ v: 1, kind: "event", tenant: expect.objectContaining({ orgId: company.orgId, userId: company.userId }), eventId: rows[0].event_id }]);
     // The order itself is still there.
     const listed = await callTool(company.token, "list_orders", { limit: 1 });
     expect(listed.structuredContent.orders[0].order_id).toBe(result.structuredContent.order_id);
@@ -362,6 +459,58 @@ describe("webhook subscriptions and delivery", () => {
     expect(unknownEvent.error?.code).toBe(-32023);
     const push = await subscribe(company.token, "order.created", "https://hooks.example.com/a", secret(), { delivery: { mode: "push", url: "https://hooks.example.com/a", secret: secret() } });
     expect(push.error?.code).toBe(-32026);
+  });
+
+  it("activates a webhook only after the endpoint echoes a signed challenge, once per person and URL", async () => {
+    const company = await newCompany("events-verify");
+    const member = await joinMember(company.orgId, "events-verify-member");
+    const { sent } = captureEvents();
+    const url = "https://hooks.example.com/verify";
+    const signingSecret = secret();
+    let answer: (init?: RequestInit) => Response = () => new Response("ok", { status: 200 });
+    const posts: RequestInit[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      posts.push(init ?? {});
+      return answer(init);
+    });
+
+    // An endpoint that doesn't prove intent gets no subscription, and the error never repeats its reply.
+    for (const [reply, reason] of [
+      [() => new Response("ok", { status: 200 }), "challenge_failed"],
+      [() => Response.json({ challenge: "wrong" }), "challenge_failed"],
+      [() => new Response("x".repeat(10_000), { status: 200 }), "challenge_failed"],
+      [() => new Response(null, { status: 302, headers: { location: "http://127.0.0.1/" } }), "challenge_failed"],
+      [() => new Response("private detail", { status: 404 }), "http_4xx"],
+      [() => new Response("private detail", { status: 500 }), "http_5xx"],
+      [() => { throw new TypeError("private detail"); }, "connection_refused"],
+    ] as [() => Response, string][]) {
+      answer = reply;
+      const refused = await subscribeRaw(company.token, "order.created", url, signingSecret);
+      expect(refused.error).toMatchObject({ code: -32027, data: { reason } });
+      expect(JSON.stringify(refused)).not.toContain("private detail");
+    }
+    posts.length = 0;
+    await callTool(company.token, "create_order", { customer: "Shop A", items: [{ product: "Cake", quantity: 1 }] });
+    await deliver(EVENTS_QUEUE, [sent[0]]);
+    expect(posts).toEqual([]);
+
+    // A willing endpoint: one signed challenge, then the subscription.
+    answer = echoChallenge;
+    const accepted = await subscribeRaw(company.token, "order.created", url, signingSecret);
+    expect(accepted.result.id).toMatch(/^sub_/);
+    expect(posts).toHaveLength(1);
+    const headers = posts[0].headers as Record<string, string>;
+    expect(posts[0].redirect).toBe("manual");
+    expect(headers["webhook-id"]).toMatch(/^msg_verification_/);
+    expect(headers["X-MCP-Subscription-Id"]).toBe(accepted.result.id);
+    expect(await verifySignature(signingSecret, headers["webhook-id"], headers["webhook-timestamp"], String(posts[0].body), headers["webhook-signature"])).toBe(true);
+
+    // A refresh, or another event on the same URL, asks nothing more; another person is asked again.
+    await subscribeRaw(company.token, "order.created", url, signingSecret);
+    await subscribeRaw(company.token, "sales.threshold_reached", url, signingSecret);
+    expect(posts).toHaveLength(1);
+    await subscribeRaw(member.token, "order.created", url, secret());
+    expect(posts).toHaveLength(2);
   });
 
   it("delivers a signed webhook only to same-company subscribers, once, and re-checks membership", async () => {

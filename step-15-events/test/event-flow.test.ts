@@ -10,6 +10,7 @@ import worker from "../src/index";
 import { seedSales } from "./fixture";
 import { asTasksClient, callTool, companyOf, connect, mcp, signUp } from "./oauth";
 import { asOwnerFor } from "./test-env";
+import { withWillingEndpoint } from "./webhook-endpoint";
 
 const secret = () => `whsec_${btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))}`;
 
@@ -117,12 +118,14 @@ describe("events leading to tasks and widgets", () => {
       return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } } as never;
     });
     const webhookUrl = "https://hooks.example.com/threshold";
-    const subscribed = await rpc(company.token, "events/subscribe", {
-      name: "sales.threshold_reached",
-      arguments: {},
-      delivery: { mode: "webhook", url: webhookUrl, secret: secret() },
-      cursor: null,
-    });
+    const subscribed = await withWillingEndpoint(() =>
+      rpc(company.token, "events/subscribe", {
+        name: "sales.threshold_reached",
+        arguments: {},
+        delivery: { mode: "webhook", url: webhookUrl, secret: secret() },
+        cursor: null,
+      }),
+    );
     expect(subscribed.resultType).toBe("complete");
 
     const delivered: { url: string; body: string }[] = [];

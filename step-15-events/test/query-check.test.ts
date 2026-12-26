@@ -16,6 +16,7 @@
 //   - no tool file runs SQL written inline, only those exported queries.
 import { beforeAll, describe, expect, it } from "vitest";
 import { withClient } from "../src/db";
+import * as eventOutbox from "../src/event-outbox";
 import * as orderTools from "../src/order-tools";
 import * as policyTools from "../src/policy-tools";
 import { testEmbed, TEST_MODEL, toVectorLiteral } from "../scripts/retrieval-lib.mjs";
@@ -69,6 +70,9 @@ const CHECKED: Record<string, { sql: string; values: unknown[] }> = {
   // The report tools (step 13): the person "test" started a report in another company, and the caller is an admin.
   RUNNING_REPORTS_SQL: { sql: reportTools.RUNNING_REPORTS_SQL, values: [EMPTY, "test"] },
   FIND_REPORT_SQL: { sql: reportTools.FIND_REPORT_SQL, values: [EMPTY, null, "test", true] },
+  // Events (step 15): every event from the start of the stream.
+  POLL_EVENTS_SQL: { sql: eventOutbox.POLL_EVENTS_SQL, values: [EMPTY, "order.created", "0", 50] },
+  RECENT_EVENTS_SQL: { sql: eventOutbox.RECENT_EVENTS_SQL, values: [EMPTY, null, 50] },
 };
 
 /** Queries this check doesn't run, and why that's safe. */
@@ -108,6 +112,10 @@ beforeAll(async () => {
   await withClient(ownerUrl, (client) =>
     client.query(`insert into sales_reports (org_id, report_id, created_by, year, from_month) values ($1, $2, 'test', 2026, '2026-01-01')`, [other, crypto.randomUUID()]),
   );
+  // An event (step 15), so an event query without its filter would find it.
+  await withClient(ownerUrl, (client) =>
+    client.query(`insert into event_outbox (org_id, event_id, name, payload, user_id, request_id) values ($1, $2, 'order.created', '{}'::jsonb, 'test', 'test')`, [other, crypto.randomUUID()]),
+  );
 });
 
 describe("query check: every tool query filters by company on its own", () => {
@@ -139,6 +147,7 @@ describe("query check: every tool query filters by company on its own", () => {
       ...Object.keys(policyTools),
       ...Object.keys(salesReport),
       ...Object.keys(reportTools),
+      ...Object.keys(eventOutbox),
     ].filter((name) => name.endsWith("_SQL"));
     const unlisted = exported.filter((name) => !(name in CHECKED) && !(name in EXEMPT));
     expect(unlisted).toEqual([]);

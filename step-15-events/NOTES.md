@@ -1,6 +1,6 @@
 # Step 15 notes: Events
 
-**Live MCP server:** `https://learn-mcp-step-15.aqsa-gull-dev-ai99-210.workers.dev/mcp` (deployed 2026-12-22)
+**Live MCP server:** `https://learn-mcp-step-15.aqsa-gull-dev-ai99-210.workers.dev/mcp` (deployed 2026-12-22, updated 2026-12-26)
 **Defence video:** [ADD YOUR VIDEO LINK]
 
 ## This step's own resources
@@ -10,7 +10,7 @@ Nothing that the Worker uses is shared with step 14, so step 14 stays live while
 | Resource | Name | Status |
 | --- | --- | --- |
 | Cloudflare account | the second, bootcamp-only account (`cf` profile `bootcamp-2`) | profile used for step 15 setup on 2026-12-22; account starts `2102326a` |
-| Worker | `learn-mcp-step-15` at `https://learn-mcp-step-15.aqsa-gull-dev-ai99-210.workers.dev` | deployed 2026-12-22 (version `4d417150-5332-43bd-8957-1385d803da66`) |
+| Worker | `learn-mcp-step-15` at `https://learn-mcp-step-15.aqsa-gull-dev-ai99-210.workers.dev` | first deployed 2026-12-22; current version `b2f28da3-2232-4e6a-9c2f-6ddc71c30b53`, deployed 2026-12-26 |
 | Workflow | `learn-mcp-step-15-sales-report` (class `SalesReportWorkflow`, binding `SALES_REPORTS`) | created on deploy 2026-12-22 |
 | D1 (sign-in data) | `learn-mcp-step-15-auth` (id `21d0d37e-ca19-4ccd-aeae-bc0efa486347`) | created 2026-12-22 in APAC; migrations `0001_auth` and `0002_tenants` applied locally, then remotely |
 | KV (settings cache) | `learn-mcp-step-15-settings` (id `8338ad99a1054935bd48e27ed9bd7a1f`) | created 2026-12-22 |
@@ -81,6 +81,18 @@ Nothing that the Worker uses is shared with step 14, so step 14 stays live while
      - `sales.threshold_reached`: `{ month: "2026-12", total: 1155, threshold: 1000 }`.
    - **Note on the first client run:** immediately after deploy, `/api/auth/oauth2/register` returned 404 once; a second run passed, so the first failure was likely deployment propagation on the workers.dev route.
 
+8. **Review fixes (2026-12-26).** A full-suite run on 2026-12-25 passed 416 of 422 tests. The six failures were older isolation tests that didn't know step 15's new tool, table and migration.
+   - **Isolation tests.** `list_recent_events`, `event_outbox` and migration 0017 are now in the data matrix, the cross-tenant suite, the tenant-context test, the query check and the migration list. Each victim company has an event with its marker, so a leak would show.
+   - **Webhook verification.** `events/subscribe` now sends a signed one-time challenge to a new URL and saves the subscription only if the endpoint echoes it, as the Events spec requires. A pass counts for 24 hours, per person and URL. Each challenge uses one of the person's write slots. A failure answers `-32027` with a fixed reason and never the endpoint's own reply.
+   - **Threshold race.** Two orders at the same moment could each miss the other's sales, so a crossed threshold was never announced. A per-company Postgres lock, held until the order commits, now makes them take turns.
+   - **Poll cursor.** `events/poll` read its next cursor in a second query and could skip an event committed in between. The cursor now moves only past rows it read.
+   - **Tests.** Three new tests cover these fixes. The full suite, run in two halves, passes 425 of 425 in 33 files.
+   - **Deploy.** Deployed on 2026-12-26 as version `cbd045a4-e141-4d40-8538-f6a8c96b7205`. `npm run events:client` then passed against the live server (poll, `list_recent_events`, and a second company seeing nothing), and `/mcp` answers 401 without a token and with a made-up one. This smoke test doesn't cover webhook delivery.
+   - **ChatGPT subscription: not available in the chats tested.** On 2026-12-26 ChatGPT said three times that it had no `events/subscribe`. [OpenAI's page](https://developers.openai.com/plugins/build/mcp-events) shows a top-level `events` capability, so the server now advertises that as well as the spec's `extensions` entry, with `server/discover` and with the older `initialize`. That wasn't the cause: the live logs show ChatGPT had already called `events/list` on 2026-12-23, before this change, and got 200. It has never sent `events/subscribe`. After the connector was deleted and added again on 2026-12-26, ChatGPT rescanned version `b2f28da3` (08:53 UTC: `server/discover`, `tools/list` and `events/list`, all 200), but the chat still offered no way to subscribe. OpenAI's page limits Events to eligible cloud chats, which may be why; I couldn't confirm it.
+   - **Known difference.** OpenAI's page wants `webhook-id` equal to `eventId`; the Events spec says it must not be derived from it. The server follows the spec.
+   - **Second deploy.** Version `b2f28da3-2232-4e6a-9c2f-6ddc71c30b53`, deployed 2026-12-26 with the extra capability; the live smoke test passed again. All 426 tests passed on this code, but not in one run: in the full run the cross-tenant file's setup hit its 30-second limit, so its 22 tests didn't run, and they passed when that file ran alone.
+   - **Still open.** A cursor given to `events/subscribe` doesn't replay older events; a client can get them with `events/poll`.
+
 ### Design note: where subscription and threshold state live (trade-off)
 
 - **Subscriptions and the delivery ledger** live in each user's `UserState` Durable Object (`org:<orgId>:user:<userId>`), not in Neon or KV. A webhook subscription belongs to the authenticated person who created it, and the delivery ledger needs a strong, per-(subscription, event) dedupe check and a stable `webhook-id` across retries; Durable Object SQLite gives both close to the subscriber and avoids a cross-region write for every webhook attempt. The cost: the subscription list is per user, so the events consumer must first read the company's current members from D1 and ask each member's object for subscriptions — one extra fan-out read per event per member. It also means a subscription is tied to its creator; if that person is removed it stops without needing a cleanup job, and company-wide subscriptions for service identities would need a company-scoped object or a table later.
@@ -89,11 +101,15 @@ Nothing that the Worker uses is shared with step 14, so step 14 stays live while
 
 ## Client testing (2026-12-23)
 
-Tested the deployed server in both clients through the read-only `list_recent_events` fallback. Per the [client support matrix](https://modelcontextprotocol.io/extensions/client-matrix), Claude does not support Events yet and ChatGPT supports webhook delivery only, so neither client showed a pushed Events subscription; both read the same events on request.
+Tested version `4d417150`, before the item 8 fixes, in both clients through the read-only `list_recent_events` fallback. Per the [client support matrix](https://modelcontextprotocol.io/extensions/client-matrix), Claude does not support Events yet and ChatGPT supports webhook delivery only, so neither client showed a pushed Events subscription; both read the same events on request.
 
-- **Claude (claude.ai, "step 15 stockroom" connector):** saved settings to currency PKR, fiscal year starting July, sales threshold 1,000, and recorded order #310 for Madina Cash & Carry (7 x Sugar 1kg = PKR 1,155). `list_recent_events` (limit 5) returned `sales.threshold_reached` (month 2026-12, total 1,155, threshold 1,000) and `order.created` (order #310, total 1,155). Screenshot: `claude.png`.
-- **ChatGPT (custom connector):** saved the same settings and recorded order #311 for Madina Cash & Carry (7 x Sugar 1kg = PKR 1,155). `list_recent_events` (limit 5) returned `sales.threshold_reached` (2026-12, total 1,155) and `order.created` (order #311). Screenshot: `chatgpt.png`.
+- **Claude (claude.ai, "step 15 stockroom" connector):** saved settings to currency PKR, fiscal year starting July, sales threshold 1,000, and recorded order #310 for Madina Cash & Carry (7 x Sugar 1kg = PKR 1,155). `list_recent_events` (limit 5) returned `sales.threshold_reached` (month 2026-12, total 1,155, threshold 1,000) and `order.created` (order #310, total 1,155).
+- **Claude again, on version `b2f28da3` (2026-12-26):** recorded order #319 for Madina Cash & Carry (2 x Sugar 1kg = PKR 330). `list_recent_events` (limit 5) returned three events: `order.created` for #319, and the `sales.threshold_reached` and `order.created` (#310) from 2026-12-23. Screenshot: `claude.png`.
+- **ChatGPT (custom connector):** saved the same settings and recorded order #311 for Madina Cash & Carry (7 x Sugar 1kg = PKR 1,155). `list_recent_events` (limit 5) returned `sales.threshold_reached` (2026-12, total 1,155) and `order.created` (order #311).
+- **ChatGPT again, on version `b2f28da3` (2026-12-26):** recorded order #318 for Madina Cash & Carry (2 x Sugar 1kg = PKR 330, `chatgpt-order.png`). `list_recent_events` (limit 5) returned three events: `order.created` for #318, and the `sales.threshold_reached` and `order.created` (#311) from 2026-12-23. December's threshold event wasn't sent a second time. Screenshot: `chatgpt.png`.
 - **Gap to know:** both results came from the fallback tool, not from a push or webhook subscription in the client. The deployed smoke test (`npm run events:client`) covers poll and `list_recent_events`; webhook delivery is verified in the mocked tests.
+- **Isolation seen live:** Claude listed only orders #310 and #319 and ChatGPT only #311 and #318, though both asked for five events and got three. The two connectors are signed in to different companies, and neither saw the other's events.
+- **Client support, checked again 2026-12-26:** ChatGPT reads the server's event list but didn't subscribe (details and log evidence in Build log item 8), so `chatgpt.png` shows the `list_recent_events` fallback. Webhook delivery has not been shown with a live client. The matrix also lists Claude Code with poll and push support; I didn't test it.
 
 ## Commands I learned
 
@@ -108,10 +124,10 @@ Tested the deployed server in both clients through the read-only `list_recent_ev
 
 ## Practice questions
 
-Answers: 1 B, 2 A, 3 D, 4 C, 5 B, 6 A, 7 D, 8 C, 9 B, 10 D, 11 A, 12 B, 13 A, 14 C, 15 D
+Practice: 1 B, 2 A, 3 D, 4 C, 5 B, 6 A, 7 D, 8 C, 9 B, 10 D, 11 A, 12 B, 13 A, 14 C, 15 D
 
 ## Reflection
 
 - **What I learned:** I learned how MCP Events notify clients about business changes. I understood event payloads, transactional outbox, Queues, Durable Objects, webhook delivery, event IDs and tenant isolation.
-- **What was difficult and how I solved it:** Understanding event delivery and preventing duplicate or cross-company events was challenging. I studied the event flow, reviewed the tests and understood how the Queue, tenant checks and delivery ledger work together.
+- **What was hard and how I got past it:** Understanding event delivery and preventing duplicate or cross-company events was challenging. I studied the event flow, reviewed the tests and understood how the Queue, tenant checks and delivery ledger work together.
 - **What I will learn next:** I want to learn more about webhook security, DNS rebinding, SSRF protection and how to verify real webhook delivery in production.

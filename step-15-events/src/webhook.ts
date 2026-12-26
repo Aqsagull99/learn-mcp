@@ -145,3 +145,94 @@ export async function signWebhook(secret: string, webhookId: string, timestamp: 
   for (const byte of signature) binary += String.fromCharCode(byte);
   return `v1,${btoa(binary)}`;
 }
+
+/** How long one webhook POST may take, its response body included. */
+export const WEBHOOK_TIMEOUT_MS = 5_000;
+
+/**
+ * POSTs one signed body. Deliveries and the verification challenge both use it,
+ * so neither can skip the signature, the timeout or the redirect refusal.
+ */
+export async function postSignedWebhook(
+  target: { url: string; secret: string; subscriptionId: string },
+  webhookId: string,
+  body: string,
+): Promise<Response> {
+  const sentAt = Math.floor(Date.now() / 1000).toString();
+  const signature = await signWebhook(target.secret, webhookId, sentAt, body);
+  return fetch(target.url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "webhook-id": webhookId,
+      "webhook-timestamp": sentAt,
+      "webhook-signature": signature,
+      "X-MCP-Subscription-Id": target.subscriptionId,
+    },
+    body,
+    // Never follow a redirect: it could point at an internal address that
+    // bypassed the URL check.
+    redirect: "manual",
+    signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+  });
+}
+
+/** Why an endpoint failed verification: the Events spec's fixed categories, never the endpoint's own words. */
+export type VerificationFailure = "challenge_failed" | "connection_refused" | "timeout" | "http_4xx" | "http_5xx";
+
+const MAX_CHALLENGE_REPLY_BYTES = 4096;
+
+/** Reads at most a few KB, so a hostile endpoint can't fill the Worker's memory. Null when it sends more. */
+async function readSmallText(response: Response): Promise<string | null> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > MAX_CHALLENGE_REPLY_BYTES) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+/** Compares without stopping at the first difference, so timing reveals nothing about the nonce. */
+function sameText(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let i = 0; i < a.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return difference === 0;
+}
+
+/**
+ * The verification handshake: asks the endpoint to echo a one-time nonce, which
+ * proves its owner wants these events. Without it, anyone signed in could point
+ * the server at a stranger's URL. Returns null when the endpoint proved it.
+ */
+export async function verifyWebhookEndpoint(target: { url: string; secret: string; subscriptionId: string }): Promise<VerificationFailure | null> {
+  const challenge = crypto.randomUUID() + crypto.randomUUID();
+  const webhookId = `msg_verification_${crypto.randomUUID().replaceAll("-", "")}`;
+  let reply: string | null;
+  try {
+    const response = await postSignedWebhook(target, webhookId, JSON.stringify({ type: "verification", challenge }));
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      if (response.status >= 500) return "http_5xx";
+      return response.status >= 400 ? "http_4xx" : "challenge_failed";
+    }
+    reply = await readSmallText(response);
+  } catch (error) {
+    return (error as Error).name === "TimeoutError" ? "timeout" : "connection_refused";
+  }
+  try {
+    const echoed = (JSON.parse(reply ?? "") as { challenge?: unknown } | null)?.challenge;
+    return typeof echoed === "string" && sameText(echoed, challenge) ? null : "challenge_failed";
+  } catch {
+    return "challenge_failed";
+  }
+}

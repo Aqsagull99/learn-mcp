@@ -49,6 +49,8 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   generate_sales_report: { year: 2026 },
   get_report_status: {},
   approve_report: { report_id: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", decision: "approve" },
+  // Events (step 15): the company's own outbox, chosen by the token.
+  list_recent_events: {},
 };
 
 /** Words a tool input must never use: the company and the person come only from the token. */

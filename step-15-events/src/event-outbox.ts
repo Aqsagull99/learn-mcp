@@ -132,6 +132,17 @@ const MONTH_TOTALS_SQL = `
     and o.order_date < ($2::date + interval '1 month')`;
 
 /**
+ * One company's events are written one transaction at a time. The lock is held
+ * until the order commits, and it solves two races:
+ *   - two orders at the same moment can't each miss the other's sales, which
+ *     would leave a crossed threshold unannounced for the whole month, and
+ *   - event_seq numbers become visible in order, so a poll cursor can't move
+ *     past an event that is still being committed.
+ * Other companies never wait for it. $1 company.
+ */
+const LOCK_COMPANY_EVENTS_SQL = `select pg_advisory_xact_lock(hashtextextended('event_outbox:' || $1::text, 0))`;
+
+/**
  * Adds order.created and, when this order crosses the company's sales_threshold
  * for the first time this month, sales.threshold_reached. Called inside
  * recordOrder()'s transaction, so both events commit or roll back with the order.
@@ -147,6 +158,8 @@ export async function emitOrderEvents(
   order: { order_id: number; order_date: string; customer: string; total: number },
 ): Promise<OutboxEvent[]> {
   const events: OutboxEvent[] = [];
+  // Before the first event and the totals: each statement after this sees every order committed so far.
+  await client.query(LOCK_COMPANY_EVENTS_SQL, [ctx.orgId]);
 
   const created = await insertEvent(client, ctx, ORDER_CREATED_EVENT, {
     order_id: order.order_id,

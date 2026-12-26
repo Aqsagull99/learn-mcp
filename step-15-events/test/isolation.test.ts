@@ -129,6 +129,7 @@ describe("constraints", () => {
       "0014_sales_reports.sql",
       "0015_report_tasks.sql",
       "0016_report_ranges.sql",
+      "0017_event_outbox.sql",
     ]);
   });
 });

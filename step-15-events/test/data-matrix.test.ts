@@ -77,6 +77,11 @@ async function seedMarked(orgId: string) {
       `insert into sales_reports (org_id, report_id, created_by, year, from_month, status, months_read, summary) values ($1, $2, 'test', 2026, '2026-01-01', 'awaiting_approval', 12, $3::jsonb)`,
       [orgId, VICTIM_REPORT_ID, JSON.stringify({ note: `${m} report` })],
     );
+    // An event (step 15) that names the victim's customer.
+    await client.query(
+      `insert into event_outbox (org_id, event_id, name, payload, user_id, request_id) values ($1, $2, 'order.created', $3::jsonb, 'test', 'test')`,
+      [orgId, crypto.randomUUID(), JSON.stringify({ order_id: 1, order_date: "2026-03-03", customer: `${m} customer`, total: 200 })],
+    );
   });
 }
 
@@ -140,8 +145,8 @@ describe("data matrix: the database", () => {
   it("finds the company tables to test", () => {
     // 5 business tables, the 5 tables of the spreadsheet's normalization (step 5),
     // company_settings (step 7), policy_documents and policy_passages (step 8), company_playbook (step 10),
-    // imports and import_rows (step 12), and sales_reports (step 13).
-    expect(tables).toHaveLength(17);
+    // imports and import_rows (step 12), sales_reports (step 13), and event_outbox (step 15).
+    expect(tables).toHaveLength(18);
   });
 
   it("has row-level security enabled and forced on every company table, checking reads and writes", async () => {
@@ -322,6 +327,8 @@ const TOOL_CALLS: Record<string, Record<string, unknown>[]> = {
   get_report_status: [{}, { report_id: VICTIM_REPORT_ID }],
   // The victim's waiting report, by its id: the actor is an admin, but only of its own company.
   approve_report: [{ report_id: VICTIM_REPORT_ID, decision: "approve" }],
+  // Events (step 15): as many as the tool gives, of both kinds.
+  list_recent_events: [{ limit: 50 }, { name: "order.created", limit: 50 }, { name: "sales.threshold_reached", limit: 50 }],
 };
 
 describe("data matrix: the tools", () => {
@@ -377,6 +384,7 @@ describe("data matrix: the tools", () => {
     expect(await own("compare_designs", { comparison: "customer_cities" })).toBe(true);
     expect(await own("search_sales_policy", { question: `${MARKER} rule` })).toBe(true);
     expect(await own("find_products", { description: `${MARKER} description` })).toBe(true);
+    expect(await own("list_recent_events", { limit: 50 })).toBe(true);
     // The victim's own playbook skill holds its own marker.
     const listed = await (await mcp(victimToken, "skills/list", {})).text();
     expect(listed).toContain("skill://company-playbook/SKILL.md");

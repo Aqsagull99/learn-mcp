@@ -90,6 +90,9 @@ export type WebhookSubscriptionInput = Omit<WebhookSubscription, "createdAt">;
 /** Whether an event still needs to be sent to one subscription, and its stable webhook-id. */
 export type DeliveryStart = { state: "delivered" } | { state: "abandoned" } | { state: "pending"; webhookId: string };
 
+/** How long a passed verification counts for one person's URL. After that, the next subscribe asks the endpoint again. */
+export const WEBHOOK_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+
 /** What happened to one webhook attempt: accepted, retry later, or a permanent failure. */
 export type DeliveryOutcome = "delivered" | "retry" | "abandoned";
 
@@ -137,6 +140,10 @@ export class UserState extends DurableObject<Env> {
         delivered_at    INTEGER,
         abandoned_at    INTEGER,
         PRIMARY KEY (subscription_id, event_id)
+      );
+      CREATE TABLE IF NOT EXISTS verified_webhook_urls (
+        url         TEXT PRIMARY KEY,
+        verified_at INTEGER NOT NULL
       )`);
   }
 
@@ -292,6 +299,31 @@ export class UserState extends DurableObject<Env> {
   // own UserState: one place per (company, person), named by the tenant module
   // from the verified token. A company-wide event finds subscribers by listing
   // the company's current members from D1 and asking each member's object.
+
+  /**
+   * Whether this person's URL passed the verification handshake recently. Kept
+   * per person, so one person's proof never waives the check for another.
+   */
+  isWebhookVerified(caller: StateOwner, url: string, now = Date.now()): boolean {
+    this.checkOwner(caller);
+    return (
+      this.ctx.storage.sql
+        .exec("SELECT url FROM verified_webhook_urls WHERE url = ? AND verified_at > ?", url, now - WEBHOOK_VERIFICATION_TTL_MS)
+        .toArray().length > 0
+    );
+  }
+
+  /** Records a passed handshake, and drops the ones that have expired. */
+  markWebhookVerified(caller: StateOwner, url: string, now = Date.now()): void {
+    this.checkOwner(caller);
+    const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM verified_webhook_urls WHERE verified_at <= ?", now - WEBHOOK_VERIFICATION_TTL_MS);
+    sql.exec(
+      "INSERT INTO verified_webhook_urls (url, verified_at) VALUES (?, ?) ON CONFLICT (url) DO UPDATE SET verified_at = excluded.verified_at",
+      url,
+      now,
+    );
+  }
 
   /**
    * Adds or refreshes a webhook subscription. Idempotent on the derived id:

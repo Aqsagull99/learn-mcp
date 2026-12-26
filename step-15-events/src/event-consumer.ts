@@ -9,7 +9,7 @@ import {
 import { retryDelay } from "./import-consumer";
 import { resolveBackgroundTenant, type TenantContext } from "./tenant";
 import { userStateForMember, type DeliveryOutcome, type WebhookSubscription } from "./user-state";
-import { checkWebhookUrl, signWebhook } from "./webhook";
+import { checkWebhookUrl, decodeWebhookSecret, postSignedWebhook } from "./webhook";
 
 /**
  * The events queue consumer and webhook delivery (step 15).
@@ -31,9 +31,6 @@ import { checkWebhookUrl, signWebhook } from "./webhook";
  * then moves it to the dead-letter queue.
  */
 
-/** How long one webhook POST may take before it is treated as a retryable failure. */
-export const WEBHOOK_TIMEOUT_MS = 5_000;
-
 /** Logs only ids and codes: never payloads, URLs, secrets or response bodies. */
 function log(event: string, fields: Record<string, unknown>) {
   console.log(JSON.stringify({ event, ...fields }));
@@ -48,7 +45,11 @@ async function deliverWebhook(event: OutboxEvent, subscription: WebhookSubscript
     return "abandoned";
   }
 
-  const sentAt = Math.floor(Date.now() / 1000).toString();
+  if (!decodeWebhookSecret(subscription.secret)) {
+    log("event_webhook_secret_invalid", { orgId: event.orgId, eventId: event.eventId, subscriptionId: subscription.id });
+    return "abandoned";
+  }
+
   // The occurrence's timestamp is when the event happened; the signature header
   // uses the delivery time, regenerated on every attempt.
   const body = JSON.stringify({
@@ -60,31 +61,13 @@ async function deliverWebhook(event: OutboxEvent, subscription: WebhookSubscript
     cursor: subscription.startCursor,
   });
 
-  let signature: string;
-  try {
-    signature = await signWebhook(subscription.secret, webhookId, sentAt, body);
-  } catch {
-    log("event_webhook_secret_invalid", { orgId: event.orgId, eventId: event.eventId, subscriptionId: subscription.id });
-    return "abandoned";
-  }
-
   let response: Response;
   try {
-    response = await fetch(checked.url.toString(), {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "webhook-id": webhookId,
-        "webhook-timestamp": sentAt,
-        "webhook-signature": signature,
-        "X-MCP-Subscription-Id": subscription.id,
-      },
+    response = await postSignedWebhook(
+      { url: checked.url.toString(), secret: subscription.secret, subscriptionId: subscription.id },
+      webhookId,
       body,
-      // Never follow a redirect: it could point at an internal address that
-      // bypassed the subscribe-time URL check.
-      redirect: "manual",
-      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-    });
+    );
   } catch (error) {
     log("event_webhook_unreachable", {
       orgId: event.orgId,

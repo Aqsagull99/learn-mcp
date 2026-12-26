@@ -2,6 +2,7 @@
 import { env, exports } from "cloudflare:workers";
 import type { Client } from "pg";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import * as eventOutbox from "../../src/event-outbox";
 import * as orderTools from "../../src/order-tools";
 import { COMPARISON_NAMES, COMPARISONS, QUESTION_NAMES, QUESTIONS } from "../../src/questions";
 import * as salesTools from "../../src/sales-tools";
@@ -74,6 +75,11 @@ async function seedMarked(asOwner: Owner, orgId: string, m: string) {
     await client.query(
       `insert into sales_reports (org_id, report_id, created_by, year, from_month, status, months_read, reason) values ($1, $2, 'test', 2026, '2026-01-01', 'failed', 3, $3)`,
       [orgId, reportId, `${m} reason`],
+    );
+    // An event (step 15) with the marker in its customer name.
+    await client.query(
+      `insert into event_outbox (org_id, event_id, name, payload, user_id, request_id) values ($1, $2, 'order.created', $3::jsonb, 'test', 'test')`,
+      [orgId, crypto.randomUUID(), JSON.stringify({ order_id: 1, order_date: "2026-03-03", customer: `${m} customer`, total: 200 })],
     );
   });
 }
@@ -215,6 +221,8 @@ function attemptsOn(victim: Company): Record<string, Record<string, unknown>[]> 
     generate_sales_report: [{ year: 2026 }],
     get_report_status: [{}, { report_id: reportIds.get(victim.orgId) }],
     approve_report: [{ report_id: reportIds.get(victim.orgId), decision: "approve" }],
+    // Events (step 15): no argument can name a company, so ask for everything the tool gives.
+    list_recent_events: [{ limit: 50 }, { name: "order.created", limit: 50 }, { name: "sales.threshold_reached", limit: 50 }],
   };
 }
 
@@ -481,6 +489,8 @@ describe("a query with its WHERE clause removed", () => {
       // The other company's own words, which its product name and description contain.
       ["SEARCH_PRODUCT_WORDS_SQL", policyTools.SEARCH_PRODUCT_WORDS_SQL, [orgId, `${markerA} description`, 10]],
       ["SEARCH_PRODUCT_WORDS_SQL (B)", policyTools.SEARCH_PRODUCT_WORDS_SQL, [orgId, `${markerB} description`, 10]],
+      ["RECENT_EVENTS_SQL", eventOutbox.RECENT_EVENTS_SQL, [orgId, null, 50]],
+      ["POLL_EVENTS_SQL", eventOutbox.POLL_EVENTS_SQL, [orgId, "order.created", "0", 50]],
     ];
     // "$1::text is not null" keeps $1 in the statement (Postgres needs its type) but filters nothing.
     return all.map(([name, sql, values]) => {

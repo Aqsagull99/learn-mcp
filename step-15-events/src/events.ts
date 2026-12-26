@@ -9,7 +9,7 @@ import {
 import { currentEventCursor, pollOutbox, recentOutboxEvents } from "./event-outbox";
 import type { TenantContext } from "./tenant";
 import { READ_ONLY, safely } from "./tool-helpers";
-import { checkWebhookUrl, decodeWebhookSecret } from "./webhook";
+import { checkWebhookUrl, decodeWebhookSecret, verifyWebhookEndpoint } from "./webhook";
 import { ownerOf, userStateFor, type WebhookSubscription } from "./user-state";
 
 /**
@@ -26,6 +26,7 @@ import { ownerOf, userStateFor, type WebhookSubscription } from "./user-state";
  *   - webhook: events/subscribe stores a callback URL and the client's whsec_
  *     signing secret in the caller's UserState; the queue consumer POSTs each
  *     matching company event there, signed and without following redirects.
+ *     A new URL must first echo a one-time challenge (ensureVerified).
  *
  * Push (events/stream) is intentionally not advertised: this stateless
  * Streamable HTTP handler has no long-lived stream implementation yet, and the
@@ -43,7 +44,9 @@ export const MIN_WEBHOOK_TTL_MS = 60 * 1000;
 export const MAX_WEBHOOK_TTL_MS = 24 * 60 * 60 * 1000;
 
 const NOT_FOUND = -32023;
+const RESOURCE_EXHAUSTED = -32025;
 const UNSUPPORTED = -32026;
+const CALLBACK_ENDPOINT_ERROR = -32027;
 
 const eventNotFound = () => new ProtocolError(NOT_FOUND, "NotFound", { kind: "event" });
 const subscriptionNotFound = () => new ProtocolError(NOT_FOUND, "NotFound", { kind: "subscription" });
@@ -105,6 +108,24 @@ export async function subscriptionIdFor(
 export function grantedWebhookTtl(ttlMs: number | null | undefined): number {
   if (ttlMs == null) return DEFAULT_WEBHOOK_TTL_MS;
   return Math.min(Math.max(ttlMs, MIN_WEBHOOK_TTL_MS), MAX_WEBHOOK_TTL_MS);
+}
+
+/**
+ * Refuses a callback URL until its endpoint has answered the challenge. Each
+ * challenge uses one of the person's write slots, so nobody can use subscribe
+ * to flood a stranger's server.
+ */
+async function ensureVerified(ctx: TenantContext, target: { url: string; secret: string; subscriptionId: string }): Promise<void> {
+  const state = userStateFor(ctx);
+  const owner = ownerOf(ctx);
+  if (await state.isWebhookVerified(owner, target.url)) return;
+  const slot = await state.takeWriteSlot(owner);
+  if (!slot.ok) {
+    throw new ProtocolError(RESOURCE_EXHAUSTED, "ResourceExhausted", { limit: slot.limit, retryAfterSeconds: slot.retryAfterSeconds });
+  }
+  const reason = await verifyWebhookEndpoint(target);
+  if (reason) throw new ProtocolError(CALLBACK_ENDPOINT_ERROR, "CallbackEndpointError", { reason });
+  await state.markWebhookVerified(owner, target.url);
 }
 
 const listParams = z.object({ cursor: z.string().max(200).optional() }).strict();
@@ -189,7 +210,11 @@ const recentEventsOutput = z.object({
 });
 
 export function registerEvents(server: McpServer, ctx: TenantContext): void {
-  server.server.registerCapabilities({ extensions: { [EVENTS_EXTENSION]: {} } });
+  // The spec's place is extensions; ChatGPT follows the earlier draft and reads a
+  // top-level "events" (developers.openai.com/plugins/build/mcp-events). Kept in a
+  // variable because the SDK's type doesn't know the draft's key.
+  const capabilities = { extensions: { [EVENTS_EXTENSION]: {} }, events: {} };
+  server.server.registerCapabilities(capabilities);
 
   // Fallback for clients that don't support the Events extension yet (step 15,
   // instruction 6): the same events the outbox holds, newest first, read in the
@@ -262,15 +287,13 @@ export function registerEvents(server: McpServer, ctx: TenantContext): void {
     const truncated = kept.length < raw.length;
     const page = kept.slice(0, maxEvents);
     const scannedAll = raw.length <= maxEvents;
-    // With more waiting, stop at the last event returned; if old events were
-    // dropped, move past the rows we already scanned. Once nothing is left
-    // after the cursor, the current head is safe.
+    // The cursor moves only past rows this query really read, never to the
+    // stream's head from a second query: an event committed between the two
+    // would be skipped for good. With more waiting, stop at the last event
+    // returned; if old events were dropped, move past the rows scanned.
     const hasMore = !scannedAll;
-    const cursor = scannedAll
-      ? await currentEventCursor(ctx)
-      : page.length === maxEvents
-        ? page[maxEvents - 1].eventSeq
-        : raw[raw.length - 1].eventSeq;
+    const cursor =
+      hasMore && page.length === maxEvents ? page[maxEvents - 1].eventSeq : (raw[raw.length - 1]?.eventSeq ?? after);
     const events = page.map((item) => ({ ...occurrenceOf(item), name: item.name }));
     return {
       resultType: "complete" as const,
@@ -301,11 +324,15 @@ export function registerEvents(server: McpServer, ctx: TenantContext): void {
       );
     }
 
+    const requestedCursor = params.cursor == null ? null : parseCursor(params.cursor);
+    const url = urlCheck.url.toString();
+    const id = await subscriptionIdFor(ctx, url, name, argumentsJson);
+    await ensureVerified(ctx, { url, secret: params.delivery.secret, subscriptionId: id });
+
+    // Read after the handshake, which can take seconds: "now" is when delivery starts.
     const now = Date.now();
     const watermark = await currentEventCursor(ctx);
-    const requestedCursor = params.cursor == null ? null : parseCursor(params.cursor);
     const refreshBefore = now + grantedWebhookTtl(params.ttlMs);
-    const id = await subscriptionIdFor(ctx, urlCheck.url.toString(), name, argumentsJson);
 
     const subscription: WebhookSubscription = await userStateFor(ctx).subscribeWebhook(
       ownerOf(ctx),
@@ -313,7 +340,7 @@ export function registerEvents(server: McpServer, ctx: TenantContext): void {
         id,
         name,
         argumentsJson,
-        url: urlCheck.url.toString(),
+        url,
         secret: params.delivery.secret,
         // A null cursor starts from now. A supplied cursor replays after it;
         // a live refresh keeps the original position so nothing is skipped.

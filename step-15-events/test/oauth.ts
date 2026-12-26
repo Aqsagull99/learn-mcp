@@ -108,7 +108,7 @@ export async function connect(cookie: string): Promise<string> {
 
   const token = await exports.default.fetch(`${ORIGIN}/api/auth/oauth2/token`, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": freshIp() },
     body: new URLSearchParams({
       grant_type: "authorization_code",
       code,
