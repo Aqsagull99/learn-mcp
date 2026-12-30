@@ -28,3 +28,5 @@ Nothing that the Worker uses is shared with step 15, so step 15 stays live while
    - **`compatibilityDate`** stays 2026-12-21: the installed `workerd` refused 2026-12-30.
    - **Hyperdrive:** I ran the two create commands in my own terminal, so the password never entered the chat, and the request files are deleted. The guide's `npx cf ... --body` form failed on Windows with "Invalid JSON", so I called `node node_modules/cf/bin/cf` from PowerShell with the quotes escaped.
    - **Checks:** `npm run typecheck` passes. The full suite, run as two parallel halves (`npx vitest run --shard=1/2` and `--shard=2/2`), passes 426 of 426 tests in 33 files. `npm run deploy -- --dry-run` exits 0 and lists only step 16 resources. Not deployed yet.
+
+2. **Wrote the threat model (2026-12-30).** `SECURITY.md` lists the assets, attackers, entry points and 15 ranked risks (6 high, 6 medium, 3 low), found by reading the code against the MCP security pages. No code changed, and every risk is still open: the fixes come in instructions 3 to 6 and the tests in 7.
