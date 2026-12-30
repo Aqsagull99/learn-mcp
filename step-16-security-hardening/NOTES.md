@@ -1,0 +1,30 @@
+# Step 16 notes: Security hardening
+
+**Live MCP server:** `https://learn-mcp-step-16.aqsabravegirl3.workers.dev/mcp` (not deployed yet)
+
+Route: On my own
+Hours: in class ___ · at home ___ · total ___
+
+## This step's own resources
+
+Nothing that the Worker uses is shared with step 15, so step 15 stays live while it is graded.
+
+| Resource | Name | Status |
+| --- | --- | --- |
+| Cloudflare account | the third account (`cf` profile `bootcamp-3`, account starts `fd395d60`) | profile bound to this folder 2026-12-30; steps 11 to 15 stay on `bootcamp-2`, whose 10 free Hyperdrive configs are all used |
+| Worker, Workflow, Durable Object, cron | `learn-mcp-step-16`, `learn-mcp-step-16-sales-report`, `UserState`, `*/5 * * * *` | created by the first deploy |
+| D1 (sign-in data) | `learn-mcp-step-16-auth` (id `91a0c50f-9c37-4566-9fd3-dc5db9e74e76`) | created 2026-12-30 in APAC; both auth migrations applied locally, then remotely |
+| KV (settings cache) | `learn-mcp-step-16-settings` (id `72398e39145d4d098f4d649e3c1a5c1b`) | created 2026-12-30 |
+| Queues | `learn-mcp-step-16-order-imports`, `learn-mcp-step-16-events`, and a `-dlq` for each | created 2026-12-30 |
+| Neon branch | `step-16` in `stockroom-2`, made from `step-15` | created 2026-12-30; `neondb` and `stockroom_acme` both at migration 0017; its own connector password |
+| Hyperdrive | `learn-mcp-step-16-db` (id `92d3f8074b9c4543a8b01fb18b5527d9`), `learn-mcp-step-16-db-acme` (id `7707c46571fe4d75bc36391138bca99b`) | created 2026-12-30, caching off, on the `step-16` branch. The account now holds 2 of its 10 configs |
+
+## Build log
+
+1. **Copied step 15 into this folder (2026-12-30).**
+   - **Copied:** every file Git tracked in step 15 except `README.md`, `NOTES.md` and the screenshots, plus the git-ignored `.secrets.neon-test` and `.secrets.workers-ai` (still the second account's Workers AI token, used only by the local embedding scripts).
+   - **Made new:** `.dev.vars` (new `BETTER_AUTH_SECRET`), `.env` and `.secrets.db-prod`.
+   - **Renamed:** `learn-mcp-step-15` became `learn-mcp-step-16` everywhere, and `BETTER_AUTH_URL` uses the new account's address. Comments that say a feature came in step 15 stay, because that is still true.
+   - **`compatibilityDate`** stays 2026-12-21: the installed `workerd` refused 2026-12-30.
+   - **Hyperdrive:** I ran the two create commands in my own terminal, so the password never entered the chat, and the request files are deleted. The guide's `npx cf ... --body` form failed on Windows with "Invalid JSON", so I called `node node_modules/cf/bin/cf` from PowerShell with the quotes escaped.
+   - **Checks:** `npm run typecheck` passes. The full suite, run as two parallel halves (`npx vitest run --shard=1/2` and `--shard=2/2`), passes 426 of 426 tests in 33 files. `npm run deploy -- --dry-run` exits 0 and lists only step 16 resources. Not deployed yet.

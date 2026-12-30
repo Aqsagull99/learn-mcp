@@ -1,0 +1,176 @@
+/* Every colour comes from the host (useHostStyles); the second value of each
+   var() is a fallback that reads in light and dark. */
+
+.task {
+  display: grid;
+  gap: 12px;
+  --bar: var(--color-text-info, #2e6bd8);
+  --track: var(--color-background-secondary, rgb(128 128 128 / 0.12));
+}
+
+[data-theme="dark"] .task {
+  --bar: var(--color-text-info, #7aa7ff);
+}
+
+.task p {
+  margin: 0;
+}
+
+.small {
+  font-size: var(--font-text-xs-size, 12px);
+}
+
+.task-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+/* The status, as a small pill. */
+.badge {
+  font-size: var(--font-text-xs-size, 12px);
+  border-radius: var(--border-radius-full, 999px);
+  padding: 2px 10px;
+  white-space: nowrap;
+  border: var(--border-width-regular, 1px) solid currentColor;
+}
+
+.badge.info {
+  color: var(--color-text-info, #2e6bd8);
+}
+.badge.warn {
+  color: var(--color-text-warning, #b54708);
+}
+.badge.ok {
+  color: var(--color-text-success, #067647);
+}
+.badge.bad {
+  color: var(--color-text-danger, #b42318);
+}
+
+[data-theme="dark"] .badge.info {
+  color: var(--color-text-info, #7aa7ff);
+}
+[data-theme="dark"] .badge.warn {
+  color: var(--color-text-warning, #fdb022);
+}
+[data-theme="dark"] .badge.ok {
+  color: var(--color-text-success, #75e0a7);
+}
+[data-theme="dark"] .badge.bad {
+  color: var(--color-text-danger, #fda29b);
+}
+
+/* Progress: months read out of the report's own length. */
+.progress {
+  display: grid;
+  gap: 4px;
+}
+
+.progress-track {
+  height: 10px;
+  background: var(--track);
+  border-radius: var(--border-radius-full, 999px);
+  overflow: hidden;
+}
+
+.progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--bar);
+  border-radius: var(--border-radius-full, 999px);
+  transition: width 0.4s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill {
+    transition: none;
+  }
+}
+
+/* The finished report. */
+.report {
+  display: grid;
+  gap: 14px;
+}
+
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin: 0;
+}
+
+.totals dd {
+  margin: 0;
+  font-size: var(--font-heading-sm-size, 18px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.columns {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 120px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+}
+
+.columns li {
+  flex: 1 0 22px;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 4px;
+  text-align: center;
+  min-width: 22px;
+}
+
+.column-track {
+  display: flex;
+  align-items: flex-end;
+  background: var(--track);
+  border-radius: var(--border-radius-sm, 4px);
+  overflow: hidden;
+}
+
+.column-fill {
+  width: 100%;
+  background: var(--bar);
+}
+
+.column-label {
+  color: var(--color-text-secondary, GrayText);
+  white-space: nowrap;
+}
+
+.tops {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+.top-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.top-list li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 8px;
+}
+
+.top-list li .muted {
+  grid-column: 1 / -1;
+}
+
+.number {
+  font-variant-numeric: tabular-nums;
+}

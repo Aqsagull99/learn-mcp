@@ -1,0 +1,114 @@
+/* Bars take the host's accent where it has one (the info colour), and a
+   neutral fallback otherwise, so they read in light and dark. */
+
+.chart {
+  margin: 0;
+  display: grid;
+  gap: 14px;
+  --bar: var(--color-text-info, #2e6bd8);
+  --track: var(--color-background-secondary, rgb(128 128 128 / 0.12));
+}
+
+.chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.totals {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.small {
+  font-size: var(--font-text-xs-size, 12px);
+}
+
+/* Months: columns, oldest on the left. */
+.columns {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  height: 200px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+}
+
+.columns li {
+  flex: 1 0 42px;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 4px;
+  text-align: center;
+  min-width: 42px;
+}
+
+.column-value {
+  color: var(--color-text-secondary, GrayText);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.column-track {
+  display: flex;
+  align-items: flex-end;
+  background: var(--track);
+  border-radius: var(--border-radius-sm, 4px);
+  overflow: hidden;
+}
+
+.column-fill {
+  width: 100%;
+  background: var(--bar);
+  border-radius: var(--border-radius-sm, 4px) var(--border-radius-sm, 4px) 0 0;
+}
+
+.column-label {
+  color: var(--color-text-secondary, GrayText);
+  white-space: nowrap;
+}
+
+/* Products and customers: horizontal bars, biggest first. */
+.bars {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bar-track {
+  flex: 1;
+  height: 10px;
+  background: var(--track);
+  border-radius: var(--border-radius-full, 999px);
+  overflow: hidden;
+}
+
+.bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--bar);
+  border-radius: var(--border-radius-full, 999px);
+}
+
+.bar-value {
+  min-width: 7em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="dark"] .chart {
+  --bar: var(--color-text-info, #7aa7ff);
+}
