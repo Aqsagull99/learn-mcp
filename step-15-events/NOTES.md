@@ -1,7 +1,10 @@
 # Step 15 notes: Events
 
 **Live MCP server:** `https://learn-mcp-step-15.aqsa-gull-dev-ai99-210.workers.dev/mcp` (deployed 2026-12-22, updated 2026-12-26)
-**Defence video:** [ADD YOUR VIDEO LINK]
+**Defence video:** https://drive.google.com/file/d/1vjGGxY7Cl5oScTXOeruynkV7jPo8p3q0/view
+
+Route: On my own
+Hours: in class 12 · at home 14 · total 26
 
 ## This step's own resources
 
