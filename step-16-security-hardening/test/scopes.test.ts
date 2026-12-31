@@ -1,8 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { createAuth } from "../src/auth";
 import { ALL_SCOPES, SCOPES, withoutCredentials } from "../src/scopes";
-import { callTool, companyOf, connect, FULL_SCOPE, mcp, ORIGIN, signUp } from "./oauth";
+import { callTool, companyOf, connect, FULL_SCOPE, mcp, ORIGIN, signToken, signUp } from "./oauth";
 
 // Tokens and scopes (step 16, risk 3 in SECURITY.md): who a token was made for,
 // how long it lives, and what it lets the connected app do.
@@ -20,14 +19,7 @@ beforeAll(async () => {
   readOnly = await connect(person.cookie, `openid ${SCOPES.read}`);
 });
 
-/** A token signed with this server's own key, with some claims changed: only the claims can be wrong. */
-async function signedToken(change: Record<string, unknown> = {}): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  const auth = createAuth({ database: env.DB, baseURL: env.BETTER_AUTH_URL, secret: env.BETTER_AUTH_SECRET });
-  const payload = { iss: `${ORIGIN}/api/auth`, aud: `${ORIGIN}/mcp`, sub: person.userId, azp: "test-client", org_id: orgId, scope: ALL_SCOPES.join(" "), iat: now, exp: now + 600, ...change };
-  const { token } = await auth.api.signJWT({ body: { payload } });
-  return token;
-}
+const signedToken = (change: Record<string, unknown> = {}) => signToken({ sub: person.userId, org_id: orgId, ...change });
 
 const callWith = async (token: string, name = "who_am_i") => {
   const response = await mcp(token, "tools/call", { name, arguments: {} }, name);

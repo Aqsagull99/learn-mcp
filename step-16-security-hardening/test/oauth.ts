@@ -1,4 +1,6 @@
 import { env, exports } from "cloudflare:workers";
+import { createAuth } from "../src/auth";
+import { ALL_SCOPES } from "../src/scopes";
 
 // Test helpers that walk through sign-in the way Claude or ChatGPT does.
 
@@ -156,8 +158,27 @@ export function mcp(token: string | null, method: string, params: Record<string,
   });
 }
 
-/** Calls one tool and returns its result. */
+/** A token signed with this server's own key. Changing one claim shows what that claim alone does. */
+export async function signToken(claims: Record<string, unknown>): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const auth = createAuth({ database: env.DB, baseURL: env.BETTER_AUTH_URL, secret: env.BETTER_AUTH_SECRET });
+  const payload = { iss: `${ORIGIN}/api/auth`, aud: `${ORIGIN}/mcp`, azp: "test-client", scope: ALL_SCOPES.join(" "), iat: now, exp: now + 600, ...claims };
+  return (await auth.api.signJWT({ body: { payload } })).token;
+}
+
+/**
+ * Calls one tool as a user who says yes: if the tool asks for a confirmation
+ * (step 16), the call is sent again with its token. test/confirm.test.ts tests
+ * the asking and the refusals, with callOnce.
+ */
 export async function callTool(token: string, name: string, args: Record<string, unknown> = {}) {
+  const first = await callOnce(token, name, args);
+  const sealed = first.isError && !("confirmation_token" in args) ? first.content[0].text.match(/confirmation_token: (\S+)$/)?.[1] : undefined;
+  return sealed ? callOnce(token, name, { ...args, confirmation_token: sealed }) : first;
+}
+
+/** Calls one tool once and returns its result. */
+export async function callOnce(token: string, name: string, args: Record<string, unknown> = {}) {
   const response = await mcp(token, "tools/call", { name, arguments: args }, name);
   const text = await response.text();
   if (response.status !== 200) throw new Error(`tools/call ${name} returned ${response.status}: ${text}`);

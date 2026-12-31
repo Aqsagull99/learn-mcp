@@ -27,6 +27,7 @@ import { envelopeOf, forTenant, type TenantContext } from "./tenant";
 import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
 import { widgetUri } from "./widgets";
 import { NEEDS, withScope } from "./scopes";
+import { confirm, confirmationToken } from "./confirm";
 
 /**
  * The report tools (step 13, instruction 4). start_sales_report records a
@@ -427,7 +428,8 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
       title: "Approve or reject a sales report",
       description:
         "Company admins only. Approves (publishes) or rejects a sales report that is ready and waiting for a decision " +
-        "(get_report_status shows it as awaiting_approval). An admin may decide on their own report. " +
+        "(get_report_status shows it as awaiting_approval). A decision can't be changed, so it asks the user to confirm first. " +
+        "An admin may decide on their own report. " +
         "It answers at once; the report's background run then checks again that you are still an admin " +
         "(and, to publish, that the person who started it is still in the company) before publishing. " +
         "Call get_report_status afterwards to see the outcome. Read the report's summary with get_report_status before deciding.",
@@ -435,6 +437,7 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
         .object({
           report_id: reportIdInput.describe("The report_id of the report to decide on."),
           decision: z.enum(["approve", "reject"]).describe("approve publishes the report; reject ends it without publishing."),
+          confirmation_token: confirmationToken,
         })
         .strict(),
       outputSchema: z.object({
@@ -446,7 +449,8 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
       // Sending the same decision again is refused once the report is decided, so repeating it changes nothing more.
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ report_id, decision }) => {
+    async (args, req) => {
+      const { report_id, decision } = args;
       const limited = await writeLimit(ctx);
       if (limited) return limited;
       // The role was read from D1 on this request (the step 4 role), never from the token or an argument.
@@ -470,6 +474,13 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
 
       // The payload comes from the verified context, never from input. The run
       // checks it again, and re-reads this admin's role right before publishing.
+      const { summary } = toStatus(row, ctx, null);
+      const message =
+        `This ${decision === "approve" ? "publishes" : "rejects"} the sales report for ${periodText(row.from_month, row.months_total)}` +
+        `${summary ? ` (revenue ${money(summary.revenue)} from ${summary.orders} order(s))` : ""}. The decision can't be changed afterwards.`;
+      const stop = await confirm(ctx, req, { tool: "approve_report", args, message, word: decision });
+      if (stop) return stop;
+
       const payload: Decision = { decidedBy: ctx.userId, decision, requestId: ctx.requestId };
       try {
         const run = await env.SALES_REPORTS.get(row.report_id);

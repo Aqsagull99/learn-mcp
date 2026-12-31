@@ -186,7 +186,10 @@ async function mcp(token, method, params, name, capabilities = EVENTS_CLIENT) {
 }
 
 async function callTool(token, name, args = {}) {
-  const answer = await mcp(token, "tools/call", { name, arguments: args }, name);
+  let answer = await mcp(token, "tools/call", { name, arguments: args }, name);
+  // This script plays a user who says yes when a tool asks for a confirmation (step 16).
+  const sealed = answer.result?.isError ? answer.result.content[0].text.match(/confirmation_token: (\S+)$/)?.[1] : undefined;
+  if (sealed) answer = await mcp(token, "tools/call", { name, arguments: { ...args, confirmation_token: sealed } }, name);
   check(answer.httpStatus === 200, `tools/call ${name} returned HTTP ${answer.httpStatus}`);
   check(!answer.error, `${name} failed: ${answer.error?.message ?? "unknown error"}`);
   check(!answer.result?.isError, `${name} returned an error: ${answer.result?.content?.[0]?.text ?? "unknown error"}`);

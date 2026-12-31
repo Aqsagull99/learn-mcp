@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { CreatedOrder, CreateOrderArgs, OrderFormData } from "../../src/order-shapes";
+import { CONFIRMATION_META, type ConfirmationMeta, type CreatedOrder, type CreateOrderArgs, type OrderFormData } from "../../src/order-shapes";
 import { formatMoney } from "../shared/format";
 import { errorText, useToolResult } from "../shared/useToolResult";
 import "./order-form.css";
@@ -46,6 +46,8 @@ export function OrderForm() {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedOrder | null>(null);
+  // The server's question before it records, with the exact arguments it asked about.
+  const [asking, setAsking] = useState<(ConfirmationMeta & { args: CreateOrderArgs }) | null>(null);
 
   // A new result from the model (the form opened again) starts a fresh order.
   useEffect(() => {
@@ -54,6 +56,7 @@ export function OrderForm() {
     setLines([newLine()]);
     setCreated(null);
     setSendError(null);
+    setAsking(null);
   }, [state]);
 
   if (connectionError) return <p className="widget error">Couldn't connect to the chat: {connectionError.message}</p>;
@@ -71,15 +74,22 @@ export function OrderForm() {
   const chosen = new Set(lines.map((l) => l.product));
   const update = (key: number, change: Partial<Line>) => setLines((all) => all.map((l) => (l.key === key ? { ...l, ...change } : l)));
 
-  async function record() {
+  async function record(confirmed = asking) {
     if (!app || problem) return;
     setSending(true);
     setSendError(null);
+    setAsking(null);
     // The customer goes by email: unique in a company, so two customers with one name can't be confused.
-    const args: CreateOrderArgs = { customer, items: lines.map((l) => ({ product: l.product, quantity: Number(l.quantity) })) };
+    const args: CreateOrderArgs = confirmed?.args ?? { customer, items: lines.map((l) => ({ product: l.product, quantity: Number(l.quantity) })) };
     try {
       // The call back through the host. Same tool, same checks as when the model calls it.
-      const result = await app.callServerTool({ name: "create_order", arguments: args });
+      const result = await app.callServerTool({ name: "create_order", arguments: confirmed ? { ...args, confirmation_token: confirmed.token } : args });
+      // The first call records nothing: the server asks, and the user answers below.
+      const question = result._meta?.[CONFIRMATION_META] as ConfirmationMeta | undefined;
+      if (question) {
+        setAsking({ ...question, args });
+        return;
+      }
       if (result.isError || !result.structuredContent) {
         // The server's own message, which says what to change (a product removed meanwhile, say).
         setSendError(errorText(result));
@@ -133,6 +143,22 @@ export function OrderForm() {
         <button type="button" onClick={() => { setCreated(null); setCustomer(""); setLines([newLine()]); }}>
           Start another order
         </button>
+      </div>
+    );
+  }
+
+  if (asking) {
+    return (
+      <div className="widget form" role="group" aria-label="Confirm the order">
+        <p>{asking.message}</p>
+        <div className="form-footer">
+          <button type="button" onClick={() => setAsking(null)}>
+            Go back
+          </button>
+          <button type="button" className="primary" onClick={() => void record()} disabled={!app}>
+            Confirm order
+          </button>
+        </div>
       </div>
     );
   }

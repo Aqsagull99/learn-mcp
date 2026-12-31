@@ -56,6 +56,8 @@ const CHECKED: Record<string, { sql: string; values: unknown[] }> = {
   ORDER_FORM_CUSTOMERS_SQL: { sql: orderTools.ORDER_FORM_CUSTOMERS_SQL, values: [EMPTY, orderTools.FORM_LIMIT + 1] },
   ORDER_FORM_PRODUCTS_SQL: { sql: orderTools.ORDER_FORM_PRODUCTS_SQL, values: [EMPTY, orderTools.FORM_LIMIT + 1] },
   SEARCH_PASSAGES_SQL: { sql: policyTools.SEARCH_PASSAGES_SQL, values: [EMPTY, ANY_VECTOR, TEST_MODEL] },
+  // A document id other companies on this branch do have.
+  FIND_DOCUMENT_SQL: { sql: policyTools.FIND_DOCUMENT_SQL, values: [EMPTY, "discounts"] },
   PASSAGE_MODELS_SQL: { sql: policyTools.PASSAGE_MODELS_SQL, values: [EMPTY] },
   SEARCH_PRODUCTS_SQL: { sql: policyTools.SEARCH_PRODUCTS_SQL, values: [EMPTY, ANY_VECTOR, TEST_MODEL, 10] },
   PRODUCT_MODELS_SQL: { sql: policyTools.PRODUCT_MODELS_SQL, values: [EMPTY] },

@@ -7,7 +7,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { MAX_RUNNING_REPORTS } from "../src/report-tools";
 import { seedSales } from "./fixture";
-import { callTool, companyOf, connect, mcp, signUp } from "./oauth";
+import { callOnce, callTool, companyOf, connect, mcp, signUp } from "./oauth";
 import { asOwnerFor } from "./test-env";
 
 let orgId = "";
@@ -277,6 +277,9 @@ describe("approve_report", () => {
         [orgId, reportId, memberId, JSON.stringify({ year: 2026, revenue: 0, orders: 0, units: 0, months: [], topProducts: [], topCustomers: [], productsSold: 0, customersWhoBought: 0 })],
       ),
     );
+    // It asks first (step 16): one call alone decides nothing.
+    const asked = await callOnce(adminToken, "approve_report", { report_id: reportId, decision: "approve" });
+    expect(asked.content[0].text).toContain("The decision can't be changed afterwards");
     const result = await approve(reportId);
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("isn't waiting any more");

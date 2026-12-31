@@ -10,6 +10,7 @@ import { writeLimit } from "./rate-limit";
 import { dateRangeError, isoDate, READ_ONLY, type Row, safely, ToolInputError, toolError } from "./tool-helpers";
 import { widgetUri } from "./widgets";
 import { NEEDS, withScope } from "./scopes";
+import { confirm, confirmationToken } from "./confirm";
 
 /*
  * list_orders and get_sales_summary: browsing a company's orders a page at a
@@ -265,6 +266,40 @@ async function findCustomer(client: Client, orgId: string, text: string) {
   return rows[0];
 }
 
+/** The server's date, not the model's: an order is recorded on the day it is made. */
+const today = () => new Date().toISOString().slice(0, 10);
+
+/** The order's customer and products, in the caller's company only, with each price now. */
+async function findOrderParts(client: Client, orgId: string, { customer, items }: CreateOrderArgs) {
+  const buyer = await findCustomer(client, orgId, customer);
+  const { rows: products } = await client.query<{ key: string; product_id: number; name: string; list_price: number }>(
+    FIND_PRODUCTS_SQL,
+    [orgId, items.map((item) => item.product.toLowerCase())],
+  );
+  const byName = new Map(products.map((p) => [p.key, p]));
+  const missing = items.filter((item) => !byName.has(item.product.toLowerCase())).map((item) => `'${item.product}'`);
+  if (missing.length > 0) {
+    throw new ToolInputError(
+      `No product called ${missing.join(", ")} in your company, so no order was recorded. Check the exact names with get_sales_summary (group_by: product).`,
+    );
+  }
+  const lines = items.map((item, index) => ({ line_no: index + 1, product: byName.get(item.product.toLowerCase())!, quantity: item.quantity }));
+  return { buyer, lines };
+}
+
+/**
+ * What recording this order would do, in words, for the user to confirm. It
+ * names the prices, so a yes given before a price change no longer counts.
+ */
+export async function orderQuestion(ctx: TenantContext, order: CreateOrderArgs): Promise<string> {
+  const { buyer, lines } = await forTenant(ctx, (client) => findOrderParts(client, ctx.orgId, order), { readOnly: true });
+  const total = Math.round(lines.reduce((sum, l) => sum + l.product.list_price * l.quantity, 0) * 100) / 100;
+  return (
+    `This records an order for ${buyer.name}, dated ${today()}: ${lines.map((l) => `${l.product.name} x${l.quantity} at ${l.product.list_price}`).join(", ")}. ` +
+    `Total ${total}. A recorded order can't be edited or deleted.`
+  );
+}
+
 /**
  * Records one order in the caller's company: finds the customer and every
  * product, inserts the order and its lines at today's list prices, all in one
@@ -273,33 +308,18 @@ async function findCustomer(client: Client, orgId: string, text: string) {
  * nothing is saved then. create_order and submit_draft both call it, so an
  * order recorded either way is checked and saved in exactly the same way.
  */
-export async function recordOrder(ctx: TenantContext, { customer, items }: CreateOrderArgs): Promise<CreatedOrder> {
+export async function recordOrder(ctx: TenantContext, input: CreateOrderArgs): Promise<CreatedOrder> {
   const { orgId, userId } = ctx;
-  // The server's date, not the model's: an order is recorded on the day it is made.
-  const orderDate = new Date().toISOString().slice(0, 10);
+  const orderDate = today();
 
   // One transaction, with the company set: the order, its lines and its events
   // commit together, or none of them is kept.
   const { order, events } = await forTenant(ctx, async (client) => {
-    const buyer = await findCustomer(client, orgId, customer);
-
-    // Every product at once, in the caller's company only, with its price now.
-    const { rows: products } = await client.query<{ key: string; product_id: number; name: string; list_price: number }>(
-      FIND_PRODUCTS_SQL,
-      [orgId, items.map((item) => item.product.toLowerCase())],
-    );
-    const byName = new Map(products.map((p) => [p.key, p]));
-    const missing = items.filter((item) => !byName.has(item.product.toLowerCase())).map((item) => `'${item.product}'`);
-    if (missing.length > 0) {
-      throw new ToolInputError(
-        `No product called ${missing.join(", ")} in your company, so no order was recorded. Check the exact names with get_sales_summary (group_by: product).`,
-      );
-    }
+    const { buyer, lines } = await findOrderParts(client, orgId, input);
 
     const { rows: created } = await client.query<{ order_id: number }>(INSERT_ORDER_SQL, [orgId, buyer.customer_id, orderDate, userId]);
     const orderId = created[0].order_id;
 
-    const lines = items.map((item, index) => ({ line_no: index + 1, product: byName.get(item.product.toLowerCase())!, quantity: item.quantity }));
     const { rows: inserted } = await client.query<{ line_no: number; unit_price: number }>(INSERT_ORDER_ITEMS_SQL, [
       orgId,
       orderId,
@@ -472,7 +492,7 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
         "Shows a new-order form. Use it when the user wants to enter, add, place or take a new order and hasn't given " +
         "the customer, every product and every quantity, or asks for a form: 'I want to enter an order', 'new order " +
         "for Indus Mart', 'let me fill in an order'. In the form the user picks a customer and products, sets " +
-        "quantities, sees the total at today's list prices and records the order with one click. It records nothing " +
+        "quantities, sees the total at today's list prices, then records the order and confirms it. It records nothing " +
         "by itself: the order is saved only when the user presses the form's button, so don't call create_order after " +
         "it. In chat apps without widgets it lists the customers and products so you can ask which ones, then use " +
         "create_order. When the user already said the customer, products and quantities, use create_order instead. " +
@@ -515,18 +535,23 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
         "Record a new order for the signed-in user's company: one existing customer and one or more existing products " +
         "with whole-number quantities. Each line takes the product's current list price, the order is dated today, and " +
         "the signed-in user is recorded as its creator. Use it only when the user has said the customer, every product " +
-        "and every quantity in the chat ('record 10 Green Tea and 5 Crisps for Shop A'), and confirm them first. If " +
+        "and every quantity in the chat ('record 10 Green Tea and 5 Crisps for Shop A'). It asks the user to confirm first. If " +
         "anything is missing, or the user wants to fill it in themselves, use open_order_form instead. The order form " +
         "calls this tool itself when the user presses Record order, so never call it again for an order the form " +
         "recorded. Calling it twice records two orders. It can't create customers or products, change prices, or edit " +
         "or delete orders.",
-      inputSchema: createOrderInput,
+      inputSchema: createOrderInput.extend({ confirmation_token: confirmationToken }),
       outputSchema: createdOrderSchema,
       annotations: CREATES,
     },
-    async ({ customer, items }) => {
+    async (args, req) => {
+      const { customer, items } = args;
       const limited = await writeLimit(ctx);
       if (limited) return limited;
+      const question = await safely(() => orderQuestion(ctx, { customer, items }));
+      if (!question.ok) return question.error;
+      const stop = await confirm(ctx, req, { tool: "create_order", args, message: question.value, word: "record" });
+      if (stop) return stop;
       const result = await safely(() => recordOrder(ctx, { customer, items }));
       if (!result.ok) return result.error;
       return { content: [{ type: "text", text: recordedOrderText(result.value) }], structuredContent: result.value };

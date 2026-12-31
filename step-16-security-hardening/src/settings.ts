@@ -64,6 +64,18 @@ export async function getSettings(ctx: TenantContext, cache: KVNamespace): Promi
  * Changes some or all settings, in one transaction, then clears the cached
  * copy so the next read comes from Neon. The caller checks the admin role.
  */
+/** The settings straight from Neon, never the cached copy: a confirmation must show the values it replaces. */
+export function readSettings(ctx: TenantContext): Promise<CompanySettings | null> {
+  return forTenant(
+    ctx,
+    async (client) => {
+      const { rows } = await client.query<CompanySettings>(GET_SETTINGS_SQL, [ctx.orgId]);
+      return rows[0] ? settingsSchema.parse(rows[0]) : null;
+    },
+    { readOnly: true },
+  );
+}
+
 export async function updateSettings(ctx: TenantContext, cache: KVNamespace, change: SettingsChange): Promise<CompanySettings> {
   const settings = await forTenant(ctx, async (client) => {
     const { rows } = await client.query<CompanySettings>(GET_SETTINGS_SQL, [ctx.orgId]);

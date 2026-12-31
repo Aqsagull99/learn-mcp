@@ -28,6 +28,7 @@ export default defineConfig({
             // Test-only values. The real secret is never in the project.
             BETTER_AUTH_URL: "http://localhost:8787",
             BETTER_AUTH_SECRET: "vitest-only-not-a-real-secret-000000",
+            CONFIRMATION_SECRET: "vitest-only-confirmation-key-0000000",
             // The deterministic test embedder (scripts/retrieval-lib.mjs), never bge-m3.
             EMBEDDINGS: "test",
             // Raised from the real 20: one test user makes dozens of writes in a few

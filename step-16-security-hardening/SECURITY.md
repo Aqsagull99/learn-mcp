@@ -68,6 +68,7 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 | Skills | The company playbook an admin wrote | Quoted as data; served only to that company, `cacheScope: "private"` |
 | MCP prompts | None | The server registers no prompts |
 | Confirmations | `confirmed: true`, and the `tasks/update` answer | The task answer is checked against the starter; `confirmed` is not (risk 1) |
+| Confirmation answers | `requestState`, the form answer, `confirmation_token` | Untrusted until the seal is verified (`src/confirm.ts`) |
 | Tasks: `tasks/get`, `tasks/update`, `tasks/cancel` | A task id | Must be visible to the caller; same reply for unknown and foreign ids |
 | Events: `events/list`, `events/poll`, `events/subscribe`, `events/unsubscribe` | Cursor, webhook URL and secret | Token; HTTPS, a challenge and signed deliveries for webhooks |
 | `UserState` Durable Object | Calls from the Worker | Name built from the token; the owner is checked on every call |
@@ -82,7 +83,7 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 
 | # | Rank | Risk | Attackers | Fix in | Status |
 | --- | --- | --- | --- | --- | --- |
-| 1 | High | Permanent actions run without real approval | A5, A6 | 4 | Open |
+| 1 | High | Permanent actions run without real approval | A5, A6 | 4 | Fixed, with a leftover |
 | 2 | High | Prompt injection through stored text | A6 | 5 | Open |
 | 3 | High | One token can do everything | A5 | 3 | Fixed |
 | 4 | High | A removed admin can leave a way back in | A4 | 5 | Open |
@@ -98,14 +99,18 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 | 14 | Low | More personal data than needed | A3, A5 | 5 | Open |
 | 15 | Low | The cron sweep has more power than it needs | A8 | 5 | Open |
 
-### 1. Permanent actions run without real approval (High)
+### 1. Permanent actions run without real approval (High): fixed, with a leftover
 
-- **Attack:** poisoned text or a misunderstanding makes the model call `remove_member`. It runs at once.
-- **Evidence:** these tools only ask the model, in their description, to confirm first: `remove_member`, `update_company_settings`, `update_company_playbook`, `add_policy_document` (it replaces the old version), `clear_draft`, `create_order` and `submit_draft`. `bulk_import_orders` and `approve_report` don't mention confirming. Orders can't be edited or deleted afterwards. For long reports, `confirmed: true` is set by the model (`src/report-tools.ts`).
-- **Today:** admin checks, `destructiveHint`, and the write limit.
-- **Gap:** no proof that a person agreed.
-- **Planned fix:** form elicitation with `input_required`. Seal `requestState` with `createRequestStateCodec`, bound to company, user, tool, arguments and a short expiry. Clients without elicitation get a two-call fallback. The codec signs but doesn't encrypt, so no secret goes in it.
-- **Test:** to be written. A changed, expired, other-user or other-company confirmation is refused.
+- **Attack:** poisoned text or a misunderstanding makes the model call `remove_member`. Before this fix, it ran at once.
+- **Fix:** nine tools now ask a person first, through `confirm()` in `src/confirm.ts`: `remove_member`, `update_company_settings`, `update_company_playbook`, `add_policy_document`, `clear_draft`, `bulk_import_orders`, `approve_report`, `create_order` and `submit_draft`. The first call changes nothing. A client that can show forms gets one that says exactly what will happen and names the word to type (for `remove_member`, the member's email). First-time settings, a first playbook, a new policy and an empty draft replace nothing, so those don't ask.
+- **What the seal is tied to** (`bindingOf`): company, user, connected app, way of asking (form or two calls), tool name, arguments, and the message the user saw. The state also holds a random id and an expiry of 5 minutes. The message is worked out again on the retry, so if a price or a setting changed in between, the old yes is refused.
+- **Used once:** the person's Durable Object remembers used ids (`useConfirmation` in `src/user-state.ts`), so one yes can't start two imports.
+- **Still checked on the retry:** token, scope, membership, role and write limit, because the retry is a full new call.
+- **Clients without forms:** the first call returns a summary and a `confirmation_token`, and the second must send it back. The order form uses the same way, with a Confirm button.
+- **Leftover:** in the two-call way the model holds the token, so a fooled model could send it back without asking. It proves that the same call was made twice, not that a person agreed. A client that can show forms can't use this way.
+- **Not covered:** a report over 12 months still trusts `confirmed: true` from the model. It costs work but destroys nothing. `invite_member` doesn't ask either (risk 4).
+- **Key:** `CONFIRMATION_SECRET`, separate from the sign-in secret. The state is signed, not encrypted, and holds only the random id.
+- **Test:** `test/confirm.test.ts`: a state that is missing, changed, expired, already used, or from other arguments, another tool, another user, another app or another company is refused and changes nothing.
 
 ### 2. Prompt injection through stored text (High)
 
@@ -213,7 +218,7 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 - **Evidence:** `UserState` keeps webhook secrets as readable text. `.secrets.db-prod` holds the owner's database string, whose role skips row-level security. In step 12, a database password appeared in a chat and had to be changed.
 - **Today:** secret files are ignored by Git, the Worker uses only the limited `stockroom_connector` role, and secrets are typed by hand.
 - **Gap:** no written rotation steps.
-- **Planned fix:** a rotation table for every secret, a separate key for sealed confirmations, and a decision on encrypting stored webhook secrets.
+- **Planned fix:** a rotation table for every secret, and a decision on encrypting stored webhook secrets.
 - **Test:** to be written. No secret appears in tool results, errors or logs.
 
 ### 13. Internal details in replies and logs (Low)
@@ -249,9 +254,8 @@ A leak between companies would be **critical**. I found no open path in the code
 | Read a shared cache | Every KV key starts with `org:<orgId>`; Hyperdrive caching is off; skill lists are private | `test/tenancy/company.test.ts`, `test/skills.test.ts` |
 | Open another person's Durable Object | Name from the token, plus an owner check inside | `test/tenancy/user-state.test.ts` |
 | Forge a queue message for another company | The envelope must match the stored row | `test/import-consumer.test.ts`, `test/events.test.ts` |
+| Replay a confirmation from another company | The seal includes the company and the user | `test/confirm.test.ts` |
 | Receive another company's events | Delivery only to current members of the event's company | `test/events.test.ts` |
-
-**Still to prove in instruction 7:** a sealed confirmation from one company can't be used in another (risk 1).
 
 ## 7. Stale authority in background work
 
@@ -285,6 +289,7 @@ Background work can outlive the right that started it. Each handler must read th
 ## 9. Accepted and leftover risks
 
 - **The model can still be fooled.** Marking text as data helps but guarantees nothing. We limit what a fooled model can do.
+- **Two-call confirmations** rely on the model really asking the user (risk 1).
 - **DNS rebinding** can't be fully stopped from a Worker, because `fetch` can't pin an address.
 - **No email verification** until the server can send email (risk 10).
 - **Free-plan quotas** are shared by every company on this account. A real client needs a paid plan with alerts.

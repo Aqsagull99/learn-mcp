@@ -141,6 +141,10 @@ export class UserState extends DurableObject<Env> {
         abandoned_at    INTEGER,
         PRIMARY KEY (subscription_id, event_id)
       );
+      CREATE TABLE IF NOT EXISTS used_confirmations (
+        id         TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS verified_webhook_urls (
         url         TEXT PRIMARY KEY,
         verified_at INTEGER NOT NULL
@@ -304,6 +308,20 @@ export class UserState extends DurableObject<Env> {
    * Whether this person's URL passed the verification handshake recently. Kept
    * per person, so one person's proof never waives the check for another.
    */
+  /**
+   * Marks a confirmation as used (src/confirm.ts). False if it was used before.
+   * This object handles one call at a time, so two copies sent at the same
+   * moment can't both get true. A used id is kept until its seal has expired.
+   */
+  useConfirmation(caller: StateOwner, id: string, keepMs: number, now = Date.now()): boolean {
+    this.checkOwner(caller);
+    const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM used_confirmations WHERE expires_at <= ?", now);
+    if (sql.exec("SELECT id FROM used_confirmations WHERE id = ?", id).toArray().length > 0) return false;
+    sql.exec("INSERT INTO used_confirmations (id, expires_at) VALUES (?, ?)", id, now + keepMs + 1000);
+    return true;
+  }
+
   isWebhookVerified(caller: StateOwner, url: string, now = Date.now()): boolean {
     this.checkOwner(caller);
     return (

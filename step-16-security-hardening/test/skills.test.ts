@@ -6,7 +6,7 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { SKILL_FILES } from "../dist/skills/index";
-import { connect, mcp, signUp } from "./oauth";
+import { callTool, connect, mcp, signUp } from "./oauth";
 
 const SKILL_URI = "skill://monthly-sales-review/SKILL.md";
 const TEMPLATE_URI = "skill://monthly-sales-review/references/summary-template.md";
@@ -107,10 +107,8 @@ describe("the company-playbook skill and update_company_playbook", () => {
   }
   const rpcAs = async (as: string, method: string, params: Record<string, unknown>, name?: string) =>
     JSON.parse(await (await mcp(as, method, params, name)).text()) as { result?: any; error?: { code: number } };
-  const call = async (as: string, args: Record<string, unknown>) => {
-    const response = await mcp(as, "tools/call", { name: "update_company_playbook", arguments: args }, "update_company_playbook");
-    return JSON.parse(await response.text()).result as { isError?: boolean; content: { text: string }[]; structuredContent?: any };
-  };
+  // Says yes when replacing a playbook asks for a confirmation (step 16).
+  const call = (as: string, args: Record<string, unknown>) => callTool(as, "update_company_playbook", args);
 
   it("isn't listed until an admin sets a playbook, and then is", async () => {
     const { token: admin } = await newCompany("playbook-new");

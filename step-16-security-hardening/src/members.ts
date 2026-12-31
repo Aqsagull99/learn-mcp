@@ -92,13 +92,8 @@ export async function inviteMember(
   return { invitation, renewed: false };
 }
 
-/**
- * Removes a member of the caller's company by email. Their next call with any
- * token for this company is refused, because the tenant module reads the
- * membership table on every request; their refresh tokens, access tokens and
- * consents for this company are deleted too, so no new token can be made.
- */
-export async function removeMember(ctx: TenantContext, adapter: AuthAdapter, emailInput: string): Promise<{ email: string; role: string }> {
+/** Finds the member remove_member would remove, changing nothing, so the user can be asked first. */
+export async function memberToRemove(ctx: TenantContext, adapter: AuthAdapter, emailInput: string) {
   const email = normalize(emailInput);
   // The same reply whether the person exists elsewhere or nowhere (book lesson 19.10).
   const notHere = new ToolInputError("No member of your company has that email. Check it with list_company_members.");
@@ -110,7 +105,17 @@ export async function removeMember(ctx: TenantContext, adapter: AuthAdapter, ema
   }
   const member = await memberIn(adapter, ctx.orgId, user.id);
   if (!member) throw notHere;
+  return { email, user, member };
+}
 
+/**
+ * Removes a member of the caller's company by email. Their next call with any
+ * token for this company is refused, because the tenant module reads the
+ * membership table on every request; their refresh tokens, access tokens and
+ * consents for this company are deleted too, so no new token can be made.
+ */
+export async function removeMember(ctx: TenantContext, adapter: AuthAdapter, emailInput: string): Promise<{ email: string; role: string }> {
+  const { email, user, member } = await memberToRemove(ctx, adapter, emailInput);
   await adapter.delete({ model: "member", where: [{ field: "id", value: member.id }] });
   // Only this company's grants: the person may still belong to other companies.
   const theirs = [

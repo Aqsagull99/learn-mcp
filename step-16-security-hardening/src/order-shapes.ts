@@ -74,4 +74,8 @@ export const createdOrderSchema = z.object({
 export type CreatedOrder = z.infer<typeof createdOrderSchema>;
 
 /** create_order's arguments, as the OrderForm widget sends them. */
+/** Where a "not done yet" reply carries its question and token for a widget (src/confirm.ts). */
+export const CONFIRMATION_META = "stockroom/confirmation";
+export type ConfirmationMeta = { message: string; token: string };
+
 export type CreateOrderArgs = { customer: string; items: { product: string; quantity: number }[] };

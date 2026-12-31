@@ -1,6 +1,8 @@
 # Copy this file to .dev.vars (git ignores it) and replace the secret with your own.
 # Generate one: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 BETTER_AUTH_SECRET=replace-me-with-your-own-random-value
+# Seals confirmations (src/confirm.ts): another value, made the same way, at least 32 characters.
+CONFIRMATION_SECRET=replace-me
 BETTER_AUTH_URL=http://localhost:8787
 
 # The Worker has no DATABASE_URL: it reaches Neon only through the HYPERDRIVE binding.

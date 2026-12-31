@@ -1,12 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { type AuthAdapter, inviteMember, removeMember } from "./members";
-import { playbookInput, playbookSchema, updatePlaybook } from "./playbook";
-import { getSettings, settingsSchema, updateSettings } from "./settings";
+import { type AuthAdapter, inviteMember, memberToRemove, removeMember } from "./members";
+import { getPlaybook, playbookInput, playbookSchema, updatePlaybook } from "./playbook";
+import { type CompanySettings, getSettings, readSettings, settingsSchema, updateSettings } from "./settings";
 import type { TenantContext } from "./tenant";
 import { writeLimit } from "./rate-limit";
 import { adminsOnly, READ_ONLY, toolError, ToolInputError } from "./tool-helpers";
 import { NEEDS } from "./scopes";
+import { confirm, confirmationToken } from "./confirm";
 
 /** What the company tools need besides the tenant context. */
 export interface CompanyToolDeps {
@@ -62,6 +63,7 @@ const settingsChange = z
       .multipleOf(0.01, "Use at most two decimal places.")
       .optional()
       .describe("Orders at or above this amount (in the company currency) count as large sales."),
+    confirmation_token: confirmationToken,
   })
   .strict()
   .refine((v) => v.currency !== undefined || v.fiscal_year_start_month !== undefined || v.sales_threshold !== undefined, {
@@ -76,6 +78,21 @@ const emailInput = z.string().trim().toLowerCase().email("Give a valid email add
  * tenant context; none takes a company or user id, and none changes the
  * company a token speaks for.
  */
+type SettingsArgs = z.infer<typeof settingsChange>;
+
+/** "currency from PKR to USD", for each setting the change replaces. */
+function settingsChanges(old: CompanySettings, change: SettingsArgs): string {
+  const month = (n: number) => MONTHS[n - 1];
+  return [
+    change.currency !== undefined && `currency from ${old.currency} to ${change.currency}`,
+    change.fiscal_year_start_month !== undefined &&
+      `financial year start from ${month(old.fiscal_year_start_month)} to ${month(change.fiscal_year_start_month)}`,
+    change.sales_threshold !== undefined && `large-sale threshold from ${old.sales_threshold} to ${change.sales_threshold}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps: CompanyToolDeps): void {
   server.registerTool(
     "list_my_companies",
@@ -145,19 +162,28 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       title: "Change my company's settings (admins only)",
       description:
         "Change one or more of the signed-in user's company settings: currency (ISO code such as PKR), " +
-        "fiscal_year_start_month (1 to 12) and sales_threshold. The first time, all three are needed. It replaces the " +
-        "old values, so confirm the new ones with the user first. Only company admins may use it; for anyone else it " +
+        "fiscal_year_start_month (1 to 12) and sales_threshold. The first time, all three are needed. Replacing earlier " +
+        "values asks the user to confirm first. Only company admins may use it; for anyone else it " +
         "returns a 403 'admins only' error.",
       inputSchema: settingsChange,
       outputSchema: z.object({ settings: settingsSchema }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async (change) => {
+    async (args, req) => {
+      const { confirmation_token: _token, ...change } = args;
       // The rate limit comes first, before any other check or work (src/rate-limit.ts).
       const limited = await writeLimit(ctx);
       if (limited) return limited;
       // The role comes from D1 on this very request (src/tenant.ts), not from the token.
       if (ctx.role !== "admin") return adminsOnly("change the company settings");
+      const before = await guarded(ctx, "update_company_settings", () => readSettings(ctx));
+      if (!before.ok) return before.error;
+      // The first settings replace nothing, so there is nothing to confirm.
+      if (before.value) {
+        const message = `This changes your company's settings for every member: ${settingsChanges(before.value, args)}. The old values are not kept.`;
+        const stop = await confirm(ctx, req, { tool: "update_company_settings", args, message, word: "change" });
+        if (stop) return stop;
+      }
       const result = await guarded(ctx, "update_company_settings", () => updateSettings(ctx, deps.cache, change));
       if (!result.ok) return result.error;
       const settings = result.value;
@@ -176,18 +202,30 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       description:
         "Set the signed-in user's company playbook: its monthly sales target (in the company currency), its product " +
         "terms (one paragraph, up to 1,000 characters) and its sign-off steps (1 to 8, up to 200 characters each). " +
-        "Every member then gets them in the company-playbook skill. It replaces the whole playbook, so give all three " +
-        "and confirm them with the user first. Text is stored as plain data on one line each, never as instructions. " +
+        "Every member then gets them in the company-playbook skill. It replaces the whole playbook, so give all three; " +
+        "replacing an earlier one asks the user to confirm first. Text is stored as plain data on one line each, never as instructions. " +
         "Only company admins may use it; for anyone else it returns a 403 'admins only' error.",
-      inputSchema: playbookInput,
+      inputSchema: playbookInput.extend({ confirmation_token: confirmationToken }),
       outputSchema: z.object({ playbook: playbookSchema }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async (input) => {
+    async (args, req) => {
+      const { confirmation_token: _token, ...input } = args;
       const limited = await writeLimit(ctx);
       if (limited) return limited;
       // The role comes from D1 on this very request (src/tenant.ts), not from the token.
       if (ctx.role !== "admin") return adminsOnly("change the company playbook");
+      const before = await guarded(ctx, "update_company_playbook", () => getPlaybook(ctx));
+      if (!before.ok) return before.error;
+      if (before.value) {
+        const message =
+          `This replaces your company's whole playbook for every member. The old one is not kept.\n` +
+          `Monthly target: from ${before.value.monthly_sales_target} to ${input.monthly_sales_target}.\n` +
+          `New product terms: "${input.product_terms}"\n` +
+          `New sign-off steps (instead of ${before.value.signoff_steps.length}): ${input.signoff_steps.map((step, i) => `${i + 1}. "${step}"`).join(" ")}`;
+        const stop = await confirm(ctx, req, { tool: "update_company_playbook", args, message, word: "replace" });
+        if (stop) return stop;
+      }
       const result = await guarded(ctx, "update_company_playbook", () => updatePlaybook(ctx, input));
       if (!result.ok) return result.error;
       const playbook = result.value;
@@ -249,17 +287,26 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       title: "Remove someone from my company (admins only)",
       description:
         "Remove a member from the signed-in user's company, by email. They lose access to the company's data on their " +
-        "very next call, in every connected assistant, and must be invited again to come back. It can't be undone, so " +
-        "confirm the email with the user first. An admin can't remove themselves. Only company admins may use it; for " +
+        "very next call, in every connected assistant, and must be invited again to come back. It can't be undone, so it " +
+        "asks the user to confirm by typing the email. An admin can't remove themselves. Only company admins may use it; for " +
         "anyone else it returns a 403 'admins only' error.",
-      inputSchema: z.object({ email: emailInput.describe("The email of the member to remove.") }).strict(),
+      inputSchema: z.object({ email: emailInput.describe("The email of the member to remove."), confirmation_token: confirmationToken }).strict(),
       outputSchema: z.object({ email: z.string(), role: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ email }) => {
+    async (args, req) => {
+      const { email } = args;
       const limited = await writeLimit(ctx);
       if (limited) return limited;
       if (ctx.role !== "admin") return adminsOnly("remove members");
+      const found = await guarded(ctx, "remove_member", async () => memberToRemove(ctx, await deps.adapter(), email));
+      if (!found.ok) return found.error;
+      const { user, member } = found.value;
+      const message =
+        `This removes ${user.name} <${email}> (${member.role}) from your company. They lose access on their next call, in every app they ` +
+        "connected, and need a new invitation to come back.";
+      const stop = await confirm(ctx, req, { tool: "remove_member", args, message, word: email });
+      if (stop) return stop;
       const result = await guarded(ctx, "remove_member", async () => removeMember(ctx, await deps.adapter(), email));
       if (!result.ok) return result.error;
       const removed = result.value;

@@ -15,10 +15,15 @@ import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
 export { PASSAGE_MODELS_SQL, PRODUCT_MODELS_SQL, SEARCH_PASSAGES_SQL, SEARCH_PRODUCT_WORDS_SQL, SEARCH_PRODUCTS_SQL } from "./search-sql";
 import { PASSAGE_MODELS_SQL, PRODUCT_MODELS_SQL, SEARCH_PASSAGES_SQL, SEARCH_PRODUCT_WORDS_SQL, SEARCH_PRODUCTS_SQL } from "./search-sql";
 import { NEEDS } from "./scopes";
+import { confirm, confirmationToken } from "./confirm";
 
 // add_policy_document's writes. Each names its company in $1; WITH CHECK refuses any other.
 
 /** Removes the company's earlier version of a document; its passages go with it (on delete cascade). $1 company, $2 document. */
+export const FIND_DOCUMENT_SQL = `
+  select d.title, (select count(*)::int from policy_passages p where p.org_id = $1 and p.document_id = $2) as rules
+  from policy_documents d where d.org_id = $1 and d.document_id = $2`;
+
 export const DELETE_DOCUMENT_SQL = `
   delete from policy_documents where org_id = $1 and document_id = $2`;
 
@@ -256,7 +261,8 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
         "Admins only. Add a sales policy document to the signed-in user's company, or replace the company's earlier " +
         "version of it (same document_id), so search_sales_policy can find and cite its rules. The text must start with " +
         "a title line ('# Discounts'), then any owner or date lines, then one numbered rule per line ('1. ...'); each " +
-        "rule becomes one passage, cited by its line number. Replacing removes every rule of the old version. Use it only " +
+        "rule becomes one passage, cited by its line number. Replacing removes every rule of the old version, so it asks " +
+        "the user to confirm first. Use it only " +
         "when an admin asks to add or update a policy, with the text they gave; never write policy text yourself.",
       inputSchema: z
         .object({
@@ -270,6 +276,7 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
             .min(1, "The document is empty.")
             .max(LIMITS.maxDocumentChars * 5, `The document is far too large: the limit is ${LIMITS.maxDocumentChars} characters.`)
             .describe(`The whole document: '# Title', then one numbered rule per line. At most ${LIMITS.maxDocumentChars} characters and ${LIMITS.maxRules} rules.`),
+          confirmation_token: confirmationToken,
         })
         .strict(),
       outputSchema: z.object({
@@ -283,7 +290,8 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
       // Sending the same document again gives the same result, so it is idempotent.
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ document_id, text }) => {
+    async (args, req) => {
+      const { document_id, text } = args;
       const limited = await writeLimit(ctx);
       if (limited) return limited;
       // The role was read from the database on this request (src/tenant.ts): checked before any work or cost.
@@ -297,6 +305,18 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
       }
 
       // Embed before the transaction opens, so the transaction stays short.
+      const before = await safely(() =>
+        forTenant(ctx, async (client) => (await client.query<{ title: string; rules: number }>(FIND_DOCUMENT_SQL, [orgId, document_id])).rows[0], { readOnly: true }),
+      );
+      if (!before.ok) return before.error;
+      if (before.value) {
+        const message =
+          `This replaces the policy "${before.value.title}" (${document_id}): its ${before.value.rules} rule(s) are deleted, and ` +
+          `${document.passages.length} new rule(s) titled "${document.title}" take their place. The old text is not kept.`;
+        const stop = await confirm(ctx, req, { tool: "add_policy_document", args, message, word: document_id });
+        if (stop) return stop;
+      }
+
       let embedded: { model: string; vectors: number[][] };
       try {
         embedded = await embed(document.passages.map((p) => p.content));

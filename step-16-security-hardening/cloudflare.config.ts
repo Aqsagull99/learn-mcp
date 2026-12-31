@@ -117,6 +117,8 @@ export default defineConfig({
       // Uploaded with "cf deploy --secrets-file", and read from .dev.vars locally.
       // There is no DATABASE_URL: the Worker reaches Neon only through Hyperdrive.
       BETTER_AUTH_SECRET: bindings.secret(),
+      // Seals confirmations (src/confirm.ts). A key of its own, so changing one never affects the other.
+      CONFIRMATION_SECRET: bindings.secret(),
 
       // Neon, through Hyperdrive's connection pool, as the stockroom_connector
       // role, with query caching OFF: a cache keyed on query text doesn't see

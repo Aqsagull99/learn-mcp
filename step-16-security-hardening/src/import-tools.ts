@@ -7,6 +7,7 @@ import { writeLimit } from "./rate-limit";
 import { envelopeOf, forTenant, type TenantContext } from "./tenant";
 import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
 import { NEEDS } from "./scopes";
+import { confirm, confirmationToken } from "./confirm";
 
 /** How many rejected rows the reply lists; the rest are counted (get_import_status has them all). */
 const REJECTED_SHOWN = 20;
@@ -59,7 +60,8 @@ export function registerImportTools(server: McpServer, ctx: TenantContext): void
         `The first row must be exactly: ${IMPORT_COLUMNS.join(",")}. ` +
         "One row is one order line: rows with the same order_ref become one order, and must share its order_date (YYYY-MM-DD, not in the future) and customer (exact name or email). " +
         `quantity is a whole number; unit_price is the price paid, or empty to use today's list price. At most ${MAX_IMPORT_ROWS} rows and ${MAX_CSV_CHARS.toLocaleString("en-US")} characters: split bigger files. ` +
-        "It answers at once with an import_id while the orders are written in the background. Rows that can't be read are rejected right away, with the reason; " +
+        "Imported orders can't be edited or deleted, so it asks the user to confirm first. " +
+        "It then answers at once with an import_id while the orders are written in the background. Rows that can't be read are rejected right away, with the reason; " +
         "unknown customers or products are found later. Call get_import_status with the import_id to see progress and every failed row. " +
         "Use create_order for a single new order instead.",
       inputSchema: z
@@ -69,6 +71,7 @@ export function registerImportTools(server: McpServer, ctx: TenantContext): void
             .min(1, "Send the CSV text.")
             .max(MAX_CSV_CHARS, `At most ${MAX_CSV_CHARS.toLocaleString("en-US")} characters in one import. Split the file and import each part.`)
             .describe(`The whole CSV file as text, header first: ${IMPORT_COLUMNS.join(",")}`),
+          confirmation_token: confirmationToken,
         })
         .strict(),
       outputSchema: bulkImportOutput,
@@ -76,7 +79,8 @@ export function registerImportTools(server: McpServer, ctx: TenantContext): void
       // Sending the same CSV twice imports it twice, so it isn't idempotent.
       annotations: CREATES,
     },
-    async ({ csv }) => {
+    async (args, req) => {
+      const { csv } = args;
       const limited = await writeLimit(ctx);
       if (limited) return limited;
       // The role was read from the database on this request (src/tenant.ts).
@@ -88,6 +92,16 @@ export function registerImportTools(server: McpServer, ctx: TenantContext): void
       } catch (error) {
         if (error instanceof ImportInputError) return toolError(`Nothing was imported: ${error.message}`);
         throw error;
+      }
+
+      if (plan.orders.length > 0) {
+        const rows = plan.orders.reduce((n, o) => n + o.lines.length, 0);
+        const dates = plan.orders.map((o) => o.orderDate).sort();
+        const message =
+          `This records ${plan.orders.length} order(s) (${rows} of ${plan.totalRows} rows) dated ${dates[0]} to ${dates[dates.length - 1]} in your company's sales. ` +
+          "Recorded orders can't be edited or deleted, and importing the same file twice records them twice.";
+        const stop = await confirm(ctx, req, { tool: "bulk_import_orders", args, message, word: "import" });
+        if (stop) return stop;
       }
 
       const importId = crypto.randomUUID();

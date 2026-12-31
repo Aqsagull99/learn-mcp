@@ -1,12 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createdOrderSchema } from "./order-shapes";
-import { CREATES, createOrderInput, MAX_LINES, nameText, orderLineInput, recordedOrderText, recordOrder } from "./order-tools";
+import { CREATES, createOrderInput, MAX_LINES, nameText, orderLineInput, orderQuestion, recordedOrderText, recordOrder } from "./order-tools";
 import { writeLimit } from "./rate-limit";
 import type { TenantContext } from "./tenant";
 import { READ_ONLY, safely, toolError } from "./tool-helpers";
 import { type Draft, ownerOf, userStateFor } from "./user-state";
 import { NEEDS } from "./scopes";
+import { confirm, confirmationToken } from "./confirm";
 
 /*
  * The draft order: an order the user builds over several messages ("add 10
@@ -111,15 +112,22 @@ export function registerDraftTools(server: McpServer, ctx: TenantContext): void 
       title: "Delete the draft order",
       description:
         "Delete the signed-in user's draft order: its customer and every product. Use it only when the user asks to " +
-        "start over, cancel or throw away the draft. It can't be undone, and it records nothing. Recorded orders are " +
-        "not affected.",
-      inputSchema: z.object({}).strict(),
+        "start over, cancel or throw away the draft. It can't be undone, so it asks the user to confirm. It records " +
+        "nothing, and recorded orders are not affected.",
+      inputSchema: z.object({ confirmation_token: confirmationToken }).strict(),
       outputSchema: z.object({ cleared: z.boolean().describe("True if there was a draft to delete.") }),
       annotations: DELETES,
     },
-    async () => {
+    async (args, req) => {
       const limited = await writeLimit(ctx);
       if (limited) return limited;
+      const draft = await state().viewDraft(owner);
+      if (draft.customer || draft.items.length > 0) {
+        const products = draft.items.map((line) => `${line.product} x${line.quantity}`).join(", ") || "no products yet";
+        const message = `This deletes your draft order for ${draft.customer ?? "(no customer yet)"}: ${products}. It can't be undone.`;
+        const stop = await confirm(ctx, req, { tool: "clear_draft", args, message, word: "delete" });
+        if (stop) return stop;
+      }
       const result = await state().clearDraft(owner);
       if (!result.ok) return toolError(result.message);
       const text = result.cleared ? "The draft order was deleted." : "There was no draft order to delete.";
@@ -134,18 +142,27 @@ export function registerDraftTools(server: McpServer, ctx: TenantContext): void 
       title: "Record the draft order",
       description:
         "Record the signed-in user's draft order as a real order: the draft's customer and products, at today's list " +
-        "prices, dated today. Show the draft with view_draft and confirm it with the user first. It checks that the " +
+        "prices, dated today. Show the draft with view_draft first; this tool then asks the user to confirm. It checks that the " +
         "draft has a customer and products and that every name exists in the company; if anything is wrong nothing is " +
         "recorded and the draft stays, so the user can fix it with add_to_draft. The draft is deleted only after the " +
         "order is saved. Calling it again after a success records nothing more: the draft is empty then.",
-      inputSchema: z.object({}).strict(),
+      inputSchema: z.object({ confirmation_token: confirmationToken }).strict(),
       outputSchema: createdOrderSchema,
       annotations: CREATES,
     },
-    async () => {
+    async (args, req) => {
       const limited = await writeLimit(ctx);
       if (limited) return limited;
       const stub = state();
+      // Ask about the draft as it is now. One that can't be recorded isn't asked about: the checks below say why.
+      const draft = await stub.viewDraft(owner);
+      const asked = createOrderInput.safeParse({ customer: draft.customer, items: draft.items });
+      if (asked.success) {
+        const question = await safely(() => orderQuestion(ctx, asked.data));
+        if (!question.ok) return question.error;
+        const stop = await confirm(ctx, req, { tool: "submit_draft", args, message: question.value, word: "record" });
+        if (stop) return stop;
+      }
       // Holds the draft, so a second submit or a change in the meantime is refused.
       const start = await stub.beginSubmit(owner);
       if (!start.ok) return toolError(start.message);
@@ -155,6 +172,12 @@ export function registerDraftTools(server: McpServer, ctx: TenantContext): void 
       if (!checked.success) {
         await stub.finishSubmit(owner, start.version, false);
         return toolError(`The draft can't be recorded: ${checked.error.issues.map((issue) => issue.message).join(" ")} Fix it with add_to_draft or clear_draft.`);
+      }
+
+      // The draft may have changed between the question and the hold: then the yes was for another order.
+      if (!asked.success || JSON.stringify(asked.data) !== JSON.stringify(checked.data)) {
+        await stub.finishSubmit(owner, start.version, false);
+        return toolError("The draft changed while it was being confirmed, so nothing was recorded. Call submit_draft again.");
       }
 
       // Saved in Neon through the tenant module, exactly as create_order saves an order.
