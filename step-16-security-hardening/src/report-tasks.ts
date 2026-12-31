@@ -1,3 +1,4 @@
+import { errorCode, log } from "./log";
 import {
   CLIENT_CAPABILITIES_META_KEY,
   type McpServer,
@@ -296,7 +297,7 @@ export function registerReportTasks(server: McpServer, ctx: TenantContext): void
     try {
       await (await env.SALES_REPORTS.get(row.report_id)).sendEvent({ type: CONFIRM_EVENT, payload });
     } catch (error) {
-      console.error(JSON.stringify({ event: "report_confirm_error", orgId: ctx.orgId, reportId: row.report_id, message: String(error).slice(0, 200) }));
+      log("report_confirm_error", { orgId: ctx.orgId, reportId: row.report_id, code: errorCode(error) }, "error");
       throw new ProtocolError(ProtocolErrorCode.InternalError, "The answer couldn't be delivered: the report's background run isn't waiting any more. Check it with tasks/get.");
     }
     return ACK;
@@ -323,9 +324,9 @@ export function registerReportTasks(server: McpServer, ctx: TenantContext): void
       try {
         await (await env.SALES_REPORTS.get(row.report_id)).terminate();
       } catch (error) {
-        console.warn(JSON.stringify({ event: "report_terminate_skipped", orgId: ctx.orgId, reportId: row.report_id, message: String(error).slice(0, 200) }));
+        log("report_terminate_skipped", { orgId: ctx.orgId, reportId: row.report_id, code: errorCode(error) }, "warn");
       }
-      console.log(JSON.stringify({ event: "report_cancelled", orgId: ctx.orgId, userId: ctx.userId, reportId: row.report_id, requestId: ctx.requestId }));
+      log("report_cancelled", { orgId: ctx.orgId, userId: ctx.userId, reportId: row.report_id, requestId: ctx.requestId });
     }
     // An empty acknowledgement either way, as the spec asks.
     return ACK;

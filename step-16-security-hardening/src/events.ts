@@ -10,7 +10,7 @@ import { currentEventCursor, pollOutbox, recentOutboxEvents } from "./event-outb
 import type { TenantContext } from "./tenant";
 import { READ_ONLY, safely } from "./tool-helpers";
 import { checkWebhookUrl, decodeWebhookSecret, verifyWebhookEndpoint } from "./webhook";
-import { ownerOf, userStateFor, type WebhookSubscription } from "./user-state";
+import { MAX_WEBHOOKS_PER_PERSON, ownerOf, userStateFor, type WebhookSubscription } from "./user-state";
 import { NEEDS } from "./scopes";
 
 /**
@@ -339,7 +339,7 @@ export function registerEvents(server: McpServer, ctx: TenantContext): void {
     const watermark = await currentEventCursor(ctx);
     const refreshBefore = now + grantedWebhookTtl(params.ttlMs);
 
-    const subscription: WebhookSubscription = await userStateFor(ctx).subscribeWebhook(
+    const subscription: WebhookSubscription | null = await userStateFor(ctx).subscribeWebhook(
       ownerOf(ctx),
       {
         id,
@@ -354,6 +354,7 @@ export function registerEvents(server: McpServer, ctx: TenantContext): void {
       },
       now,
     );
+    if (!subscription) throw new ProtocolError(RESOURCE_EXHAUSTED, "ResourceExhausted", { limit: MAX_WEBHOOKS_PER_PERSON, reason: "Remove a webhook subscription before adding another." });
 
     return {
       resultType: "complete" as const,

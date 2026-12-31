@@ -1,3 +1,4 @@
+import { errorCode, log as writeLog } from "./log";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type WorkflowStepConfig } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import {
@@ -181,7 +182,7 @@ export const DECIDE_REPORT_SQL = `
 
 /** Logs only ids and codes: never rows, names or amounts (book lesson 19.10). */
 function log(event: string, params: ReportParams, fields: Record<string, unknown> = {}) {
-  console.log(JSON.stringify({ event, orgId: params.envelope.orgId, reportId: params.reportId, requestId: params.envelope.requestId, ...fields }));
+  writeLog(event, { orgId: params.envelope.orgId, userId: params.envelope.userId, reportId: params.reportId, requestId: params.envelope.requestId, ...fields });
 }
 
 /** The reason a removed starter's report is stopped with. */
@@ -472,7 +473,7 @@ export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
     } catch (error) {
       // A step that still failed after its retries. Record it in plain words,
       // so get_report_status can say what went wrong and what to do next.
-      log("report_failed", params, { step: current, error: (error as Error).name });
+      log("report_failed", params, { step: current, code: errorCode(error) });
       const reason = `The report couldn't be finished: the step "${current}" kept failing after 4 tries. Start a new report.`;
       await step.do("mark failed", STEP_CONFIG, () => endReport(db, params, "failed", reason));
       return { reportId: params.reportId, status: "failed" };

@@ -1,3 +1,4 @@
+import { log } from "./log";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { type Skill, SkillsExtension, type SkillSource, skillEntry } from "@modelcontextprotocol/server/ext/skills";
 // Built from src/skills/ by scripts/build-skills.mjs (npm run build:skills).
@@ -39,7 +40,7 @@ async function playbookSkill(ctx: TenantContext): Promise<ServedSkill | null> {
   } catch (error) {
     // The shared skills still work without it; the log says why it's missing.
     const code = (error as Error & { code?: string }).code ?? "unknown";
-    console.error(JSON.stringify({ event: "playbook_skill_error", code, orgId: ctx.orgId, requestId: ctx.requestId }));
+    log("playbook_skill_error", { code, orgId: ctx.orgId, requestId: ctx.requestId }, "error");
     return null;
   }
   if (!playbook) return null;

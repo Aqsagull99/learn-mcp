@@ -1,3 +1,4 @@
+import { log } from "./log";
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
@@ -72,6 +73,8 @@ export function createAuth({ database, baseURL, secret }: AuthSettings) {
     secret,
     database,
     telemetry: { enabled: false },
+    // Better Auth passes emails and whole errors as extra arguments, so only its message is kept.
+    logger: { level: "warn", log: (level, message) => log("auth_log", { message }, level === "error" ? "error" : "warn") },
     emailAndPassword: { enabled: true, minPasswordLength: 12 },
     // Counted in D1, so the limit holds across every copy of the Worker.
     rateLimit: { enabled: true, storage: "database" },

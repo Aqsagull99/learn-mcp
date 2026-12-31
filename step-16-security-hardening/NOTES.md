@@ -47,3 +47,12 @@ Nothing that the Worker uses is shared with step 15, so step 15 stays live while
    - **Untrusted text:** `src/untrusted.ts` marks results that carry stored text as data. `invite_member`, first-time settings, a first playbook and a new policy now ask for confirmation too, because an injected instruction could have used them.
    - **Proof:** `test/untrusted.test.ts` plays a model that obeys every injected instruction with an admin's token, and nothing is written.
    - **Checks:** `npm run typecheck` passes, and all 485 tests in 36 files pass, run in parts. With four of the new checks removed on purpose, their 6 tests failed, as they should.
+
+6. **Secrets, limits and the audit log (2026-12-31).** Risks 5, 6, 7, 12 and 13 in `SECURITY.md`.
+   - **Found and fixed:** the MCP SDK sent the raw text of unexpected errors to the user (`src/safe-errors.ts`), Better Auth's logger could write emails, and ten log lines kept raw error text. Now only `src/log.ts` writes logs, with codes instead of messages.
+   - **Secret search:** the real values from every step's local secret files appear in no file and nowhere in the Git history.
+   - **Rotation:** `SECURITY.md` section 10 covers every secret. A test proved one order that matters: after a new `BETTER_AUTH_SECRET`, the old signing key must be deleted, or no one can get a token.
+   - **Limits:** 120 MCP requests a minute per person, through Cloudflare's rate limiting binding (`CALL_LIMITER`, namespace 1601, this step's own), beside the 20 writes. At most 5 live webhook subscriptions per person.
+   - **Audit log:** one line per request in Workers Logs: time, company, user, app, tool, result, duration and request id. No arguments or answers.
+   - **Checks:** `npm run typecheck` passes, and all 500 tests in 38 files pass, run in parts. With four of the new protections removed on purpose, 5 tests failed, as they should.
+   - **Not checked yet:** the audit lines and the limiter on Cloudflare itself, until the deploy. The rotation steps haven't been run on the live server.

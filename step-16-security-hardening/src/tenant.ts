@@ -1,3 +1,4 @@
+import { log } from "./log";
 import { env } from "cloudflare:workers";
 import type { Client } from "pg";
 import { z } from "zod";
@@ -201,7 +202,7 @@ export async function inTenantTransaction<T>(
     } catch (error) {
       // If the connection itself broke, Postgres rolls back on its own; only log a failed ROLLBACK.
       await client.query("rollback").catch((rollbackError: Error) => {
-        console.error(JSON.stringify({ event: "db_rollback_error", code: (rollbackError as Error & { code?: string }).code }));
+        log("db_rollback_error", { code: (rollbackError as Error & { code?: string }).code }, "error");
       });
       throw error;
     }

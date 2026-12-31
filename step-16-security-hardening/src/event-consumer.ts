@@ -1,3 +1,5 @@
+import { audit } from "./audit";
+import { log } from "./log";
 import {
   EVENTS_DEAD_LETTER_QUEUE,
   EVENTS_QUEUE,
@@ -32,9 +34,6 @@ import { checkWebhookUrl, decodeWebhookSecret, postSignedWebhook } from "./webho
  */
 
 /** Logs only ids and codes: never payloads, URLs, secrets or response bodies. */
-function log(event: string, fields: Record<string, unknown>) {
-  console.log(JSON.stringify({ event, ...fields }));
-}
 
 /** One delivery attempt for one subscription. Returns whether to retry. */
 async function deliverWebhook(event: OutboxEvent, subscription: WebhookSubscription, webhookId: string): Promise<DeliveryOutcome> {
@@ -144,6 +143,16 @@ async function dispatchEvent(db: D1Database, ctx: TenantContext, event: OutboxEv
       if (start.state !== "pending") continue;
       const outcome = await deliverWebhook(event, subscription, start.webhookId);
       await stub.finishDelivery(owner, subscription.id, event.eventId, outcome);
+      // Company data left for an outside address, on this member's behalf. The host only: a URL's path can hold a key.
+      audit({
+        orgId: ctx.orgId,
+        userId: memberId,
+        via: "background",
+        action: "webhook_delivery",
+        result: outcome,
+        requestId: event.requestId,
+        details: { host: new URL(subscription.url).hostname, subscriptionId: subscription.id, eventId: event.eventId },
+      });
       if (outcome === "delivered") delivered += 1;
       if (outcome === "retry") retry = true;
     }

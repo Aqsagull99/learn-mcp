@@ -1,3 +1,4 @@
+import { log } from "./log";
 import { acceptedContent, CLIENT_CAPABILITIES_META_KEY, createRequestStateCodec, inputRequired, type ServerContext } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
@@ -83,7 +84,7 @@ export async function confirm(ctx: TenantContext, req: ServerContext, request: C
 
   // One reply for every kind of refusal, so it teaches an attacker nothing. The log keeps the reason.
   const refuse = (reason: string) => {
-    console.warn(JSON.stringify({ event: "confirmation_refused", tool, reason, orgId: ctx.orgId, requestId: ctx.requestId }));
+    log("confirmation_refused", { tool, reason, orgId: ctx.orgId, requestId: ctx.requestId }, "warn");
     return toolError(
       "Nothing was changed: that confirmation isn't valid. It may have expired, been used already, or been given for something else. Call the tool again, without a confirmation, to start over.",
     );
@@ -129,7 +130,9 @@ export async function confirm(ctx: TenantContext, req: ServerContext, request: C
     if (typeof state !== "string") throw new Error("malformed");
     ({ id } = await codec.verify(state, req));
   } catch (error) {
-    return refuse((error as Error).message);
+    // The codec's own reasons are single words ("expired", "mismatch"). Anything else could quote what the client sent.
+    const reason = (error as Error).message;
+    return refuse(/^[a-z_-]{1,30}$/i.test(reason) ? reason : "invalid");
   }
 
   if (way === "form") {

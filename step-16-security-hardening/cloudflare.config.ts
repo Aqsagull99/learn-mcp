@@ -143,6 +143,10 @@ export default defineConfig({
       AI: bindings.ai(),
       // Write-tool calls each person may make per minute, counted in their UserState (step 11).
       WRITE_CALLS_PER_MINUTE: bindings.text("20"),
+      // Every MCP request a person makes, reads included (step 16, src/rate-limit.ts). Cloudflare
+      // counts these itself, so a read costs no database or storage write. The namespace number is
+      // this step's own: two Workers with the same one would share their counts.
+      CALL_LIMITER: bindings.rateLimit({ namespace: "1601", simple: { limit: 120, period: 60 } }),
 
       // A cache of each company's settings, under org:<orgId>:settings (tenantKey).
       // Neon is the source of truth; an update clears the company's key.

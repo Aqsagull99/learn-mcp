@@ -1,3 +1,4 @@
+import { log } from "./log";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AuthAdapter, inviteMember, memberToRemove, removeMember } from "./members";
@@ -34,7 +35,7 @@ async function guarded<T>(ctx: TenantContext, tool: string, work: () => Promise<
   } catch (error) {
     if (error instanceof ToolInputError) return { ok: false as const, error: toolError(error.message) };
     const code = (error as Error & { code?: string }).code ?? "unknown";
-    console.error(JSON.stringify({ event: "company_tool_error", tool, code, orgId: ctx.orgId, requestId: ctx.requestId }));
+    log("company_tool_error", { tool, code, orgId: ctx.orgId, requestId: ctx.requestId }, "error");
     return { ok: false as const, error: toolError("That didn't work on the server just now. Try again in a moment.") };
   }
 }
@@ -321,6 +322,8 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       const result = await guarded(ctx, "remove_member", async () => removeMember(ctx, await deps.adapter(), email));
       if (!result.ok) return result.error;
       const removed = result.value;
+      // The audit line has no arguments, and the member row is gone, so this is the only record of who was removed.
+      log("member_removed", { orgId: ctx.orgId, userId: ctx.userId, removedUserId: user.id, requestId: ctx.requestId });
       return {
         content: [{ type: "text", text: `Removed ${removed.email} (${removed.role}) from your company. Their access ends on their next call.` }],
         structuredContent: removed,

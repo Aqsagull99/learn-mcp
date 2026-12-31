@@ -1,6 +1,6 @@
 # Security: threat model for learn-mcp-step-16
 
-**Status (2026-12-30): risks 3 and 9 are fixed in code; the other 13 are open.** Step 16 isn't deployed yet. Each open risk gets its fix in the instruction shown (4 to 6).
+**Status (2026-12-31): every risk has a fix in code or a written procedure, and several keep a leftover, named in their sections.** Step 16 isn't deployed yet, so nothing here has been checked on the live server.
 
 ## 1. Scope and method
 
@@ -21,7 +21,7 @@
 | Tokens, signing keys and passwords | D1, Worker secrets | Whoever holds one can act as someone else |
 | Webhook addresses and signing secrets | `UserState` Durable Object | They receive company events |
 | Availability and free daily quotas | Cloudflare, Neon | All shared-tier companies use the same ones |
-| Evidence of who did what | Logs | Needed after an incident |
+| Evidence of who did what | Workers Logs (audit lines) | Needed after an incident |
 
 ## 3. Attackers
 
@@ -87,15 +87,15 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 | 2 | High | Prompt injection through stored text | A6 | 5 | Reduced, with a leftover |
 | 3 | High | One token can do everything | A5 | 3 | Fixed |
 | 4 | High | A removed admin can leave a way back in | A4 | 5 | Fixed, with a leftover |
-| 5 | High | No audit trail | All | 6 | Open |
-| 6 | High | Webhooks can carry data out | A3, A5, A7 | 3, 4, 6 | Open |
-| 7 | Medium | One company can slow or exhaust the service for all | A2, A7 | 6 | Open |
+| 5 | High | No audit trail | All | 6 | Fixed, with a leftover |
+| 6 | High | Webhooks can carry data out | A3, A5, A7 | 3, 4, 6 | Reduced, with a leftover |
+| 7 | Medium | One company can slow or exhaust the service for all | A2, A7 | 6 | Fixed, with a leftover |
 | 8 | Medium | Stale authority part-way through an import | A4 | 5 | Fixed |
 | 9 | Medium | Look-alike OAuth client | A1 | 3 | Fixed, with a leftover |
 | 10 | Medium | Someone registers a colleague's email first | A1 | 5 | Procedure written, with a leftover |
 | 11 | Medium | Webhook address check has gaps (SSRF) | A7 | 5 | Fixed, with a leftover |
-| 12 | Medium | Secret exposure, and no rotation guide | A8 | 6 | Open |
-| 13 | Low | Internal details in replies and logs | A3 | 6 | Open |
+| 12 | Medium | Secret exposure, and no rotation guide | A8 | 6 | Fixed, with a leftover |
+| 13 | Low | Internal details in replies and logs | A3 | 6 | Fixed |
 | 14 | Low | More personal data than needed | A3, A5 | 5 | Fixed |
 | 15 | Low | The cron sweep has more power than it needs | A8 | 5 | Fixed, with a leftover |
 
@@ -148,33 +148,29 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 - **Leftover:** no tool lists or cancels invitations. An admin can only remove the person who sent one.
 - **Test:** `test/tenancy/company.test.ts`: an invitation from a demoted or removed admin is refused.
 
-### 5. No audit trail (High)
+### 5. No audit trail (High): fixed, with a leftover
 
 - **Attack:** any harmful action, followed by "it wasn't me".
-- **Evidence:** the `console` calls in `src/` cover errors and some background events. A successful `remove_member` or `update_company_settings` leaves no log line.
-- **Today:** orders, imports, reports, settings and policies store who made them.
-- **Gap:** no record of tool calls, refusals or reads.
-- **Planned fix:** one audit line per tool call: company, user, tool, time and result. Never arguments, tokens or personal data. Background work names its service identity.
-- **Test:** to be written. Success and refusal are both logged, and a planted secret and email never appear.
+- **Fix:** `src/audit.ts` writes one line for every MCP request, at the door in `src/index.ts`, so a new tool can't forget it. It holds the time, company, user, connected app, tool, result, duration and request id.
+- **Results:** `ok`, `asked_to_confirm`, `started`, `refused`, `forbidden`, `missing_scope`, `rate_limited`, `not_a_member`, `crashed` or an error number.
+- **Never in it:** arguments, answers, emails or tokens. A tool name the client made up is written as `unknown`.
+- **Background work:** imports and webhook deliveries name the person they act for. The cron sweep appears as `service:events`. Accepting an invitation has a line too, and `member_removed` keeps the removed person's id.
+- **Leftover:** the lines are in Workers Logs, which keeps them for at most 7 days. A real client needs them exported to storage of their own. A person who can delete logs in the Cloudflare account can delete these.
+- **Test:** `test/audit.test.ts`.
 
-### 6. Webhooks can carry data out (High)
+### 6. Webhooks can carry data out (High): reduced, with a leftover
 
 - **Attack:** a member, or a model steered by poisoned text, subscribes an outside address and receives every order's customer and total.
-- **Evidence:** `events/subscribe` in `src/events.ts` needs no admin role, and there is no limit on subscriptions. Other people can't see that one exists.
-- **Today:** the address must answer a signed challenge. A subscription lasts at most 24 hours before it must be renewed. Removed members get nothing.
-- **Gap:** no company approval, overview or cap.
-- **Done so far:** subscribing needs the `stockroom:webhooks` scope (instruction 3).
-- **Planned fix:** an admin decision or allowlist, a cap per person, and audit lines for subscribe and unsubscribe.
-- **Test:** to be written. A member without the right is refused, and the cap holds.
+- **Fix:** subscribing needs its own scope (instruction 3). A person can have at most 5 live subscriptions, each lasting at most 24 hours. Subscribing, unsubscribing and every delivery leave an audit line, and a delivery names the receiving host.
+- **Leftover:** a member still needs no admin's approval. They can already read the same orders with `list_orders`, so approval wouldn't hide the data from them, but a company may want it. That is a decision for the client.
+- **Test:** `test/audit.test.ts` (the cap) and `test/scopes.test.ts` (the scope).
 
-### 7. One company can slow or exhaust the service for all (Medium)
+### 7. One company can slow or exhaust the service for all (Medium): fixed, with a leftover
 
 - **Attack:** a free account loops over searches, or subscribes many slow webhooks.
-- **Evidence:** only write tools call `writeLimit`. Reads, embedding searches, `events/poll`, `tasks/*` and renewing a verified webhook don't. Sign-up is open. The events queue runs with `maxConcurrency: 1` and delivers one webhook at a time, each allowed 5 seconds.
-- **Today:** page sizes, input lengths, 20 writes a minute per person, a cap on running reports.
-- **Gap:** no read limit, and no company-wide limit.
-- **Planned fix:** a separate limit for reads and searches, plus the subscription cap from risk 6. Company quotas come with step 20.
-- **Test:** to be written. Reads and polls are refused past the limit, and one person's limit doesn't affect another's.
+- **Fix:** `callLimit` in `src/rate-limit.ts` allows each person 120 MCP requests a minute: reads, searches, `events/poll`, `tasks/*` and webhook renewals. Several calls in one request are refused. Writes keep their stricter limit of 20. Accepting an invitation is limited too.
+- **Leftover:** Cloudflare's limiter counts per location, so it is approximate, and it lets requests through if it fails (the write limit doesn't). There is no company-wide quota until step 20, sign-up is open, and events are still delivered one at a time.
+- **Test:** `test/audit.test.ts`: reads, polls and listings are refused past the limit, and another person isn't affected.
 
 ### 8. Stale authority part-way through an import (Medium): fixed
 
@@ -211,21 +207,21 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 - **Leftover:** a public name can point to a private address (DNS rebinding). Workers run on Cloudflare's network, not inside a company's, which lowers the impact.
 - **Test:** `test/events.test.ts`: IPv4, IPv6, hexadecimal and embedded forms are all refused.
 
-### 12. Secret exposure, and no rotation guide (Medium)
+### 12. Secret exposure, and no rotation guide (Medium): fixed, with a leftover
 
-- **Attack:** someone reads a local file or a stored webhook secret.
-- **Evidence:** `UserState` keeps webhook secrets as readable text. `.secrets.db-prod` holds the owner's database string, whose role skips row-level security. In step 12, a database password appeared in a chat and had to be changed.
-- **Today:** secret files are ignored by Git, the Worker uses only the limited `stockroom_connector` role, and secrets are typed by hand.
-- **Gap:** no written rotation steps.
-- **Planned fix:** a rotation table for every secret, and a decision on encrypting stored webhook secrets.
-- **Test:** to be written. No secret appears in tool results, errors or logs.
+- **Attack:** someone reads a secret in the code, a log, an error or a local file.
+- **Checked (2026-12-31):** the real values from every step's `.dev.vars`, `.env` and `.secrets.*` files were searched for in all files and in the whole Git history. None was found.
+- **Fix:** only `src/log.ts` may write logs. It removes anything shaped like a token, connection string, webhook secret or email. Better Auth's logger is limited to its message, because it also passes emails. Section 10 says how to rotate every secret.
+- **Decision:** webhook secrets stay readable inside `UserState`, because signing needs the real value, and a key to encrypt them would sit in the same Worker. No tool or method returns them.
+- **Leftover:** the owner's database string in `.secrets.db-prod` skips row-level security, so the developer's machine must stay locked and encrypted.
+- **Test:** `test/secrets.test.ts` runs a session with planted secrets and searches every log line and reply.
 
-### 13. Internal details in replies and logs (Low)
+### 13. Internal details in replies and logs (Low): fixed
 
-- **Evidence:** `runProblem` in `src/report-tools.ts` returns the Workflow's raw error to the user. Several log lines keep the first 200 characters of an error.
-- **Today:** `safely` in `src/tool-helpers.ts` hides database errors.
-- **Planned fix:** fixed messages for users, and codes instead of raw text in logs.
-- **Test:** to be written. A planted error text reaches neither the reply nor the log.
+- **Found:** when a tool failed in a way nobody expected, the MCP SDK sent the error's own text to the user.
+- **Fix:** `src/safe-errors.ts` wraps every tool and method. The caller gets a fixed sentence and a reference id, and the log gets the same id with the error's code. A stopped background run is described in fixed words too.
+- **Leftover:** a failed Workflow step keeps its error text in the Cloudflare dashboard, which only the account's owner sees.
+- **Test:** `test/secrets.test.ts`: a planted error text reaches neither the reply nor the log.
 
 ### 14. More personal data than needed (Low): fixed
 
@@ -292,3 +288,32 @@ Background work can outlive the right that started it. Each handler must read th
 - **Free-plan quotas** are shared by every company on this account. A real client needs a paid plan with alerts.
 - **A real admin can still do harm.** Confirmation and audit make it visible, not impossible.
 - **Dependencies** are pinned, but nothing checks them automatically for known problems yet.
+
+## 10. Rotating every secret
+
+**If a secret leaked, rotate it first and clean up after.** Deleting a commit doesn't help, because someone may already have copied it. New values are typed only in your own terminal, never in a chat. Make one with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`.
+
+| Secret | Where it is | How to rotate | What people notice |
+| --- | --- | --- | --- |
+| `BETTER_AUTH_SECRET` | Worker secret, `.dev.vars` | Steps below | Everyone signs in again on the web pages; apps may have to reconnect |
+| Token signing key | D1 table `jwks`, encrypted with the secret above | Delete its row; the next sign-in makes a new one | Apps refresh their token or reconnect |
+| `CONFIRMATION_SECRET` | Worker secret, `.dev.vars` | `cf workers secrets update CONFIRMATION_SECRET` | A confirmation that is waiting (5 minutes at most) must be asked again |
+| `stockroom_connector` password | Both Hyperdrive configs, `.env`, `.secrets.db-prod` | Steps below | Tools fail for the minute between the two steps |
+| Database owner password | `.secrets.db-prod` | Reset the `neondb_owner` password on the `step-16` branch in the Neon console, then update the file | Nothing: the Worker never uses it |
+| Neon API key | `.secrets.neon-test` | Create a new key in the Neon console, update the file, then revoke the old one | Nothing: only tests use it |
+| Workers AI token | `.secrets.workers-ai` | Roll the token in the Cloudflare dashboard, then update the file | Nothing: only the embedding scripts use it |
+| A webhook's signing secret | The person's `UserState` | The app subscribes again to the same address with a new secret, which replaces the old one | Nothing |
+| A user's tokens | D1 | Removing the member ends their access on the next call | That person must be invited again |
+| Cloudflare login | The `cf` profile on this machine | Log out and in again, and end other sessions in the dashboard | Nothing |
+
+**`BETTER_AUTH_SECRET`, in this order.** `test/secrets.test.ts` checks that tokens can't be signed until step 2 is done, and can be after it.
+
+1. Set the new value: `cf workers secrets update BETTER_AUTH_SECRET`. Check that the new version is live before going on.
+2. Delete the old signing key, which the new secret can't open: run `delete from "jwks"` on the `learn-mcp-step-16-auth` database.
+3. If the old value leaked, also end every session and connection: `delete from "session"`, `delete from "oauthRefreshToken"` and `delete from "oauthAccessToken"`. Everyone must then sign in and reconnect.
+
+**The connector password.**
+
+1. Run `npm run db:connector-password -- .secrets.db-prod`. The old password stops working at once.
+2. Straight away, put the new password in both Hyperdrive configs (`learn-mcp-step-16-db` and `learn-mcp-step-16-db-acme`) with `cf hyperdrive edit` and its `--body` option (it has no password flag), in your own terminal. Keep query caching off.
+3. Update `.env` for local work, and call one tool to check.

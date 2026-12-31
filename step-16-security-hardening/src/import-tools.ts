@@ -1,3 +1,4 @@
+import { errorCode, log } from "./log";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
@@ -129,7 +130,7 @@ export function registerImportTools(server: McpServer, ctx: TenantContext): void
         try {
           await sendAll(messages);
         } catch (error) {
-          console.error(JSON.stringify({ event: "import_queue_error", orgId, importId, message: String(error).slice(0, 200) }));
+          log("import_queue_error", { orgId, importId, code: errorCode(error) }, "error");
           // Stop the import, so any message that did get through writes nothing.
           await safely(() =>
             forTenant(ctx, (client) =>

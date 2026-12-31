@@ -1,3 +1,5 @@
+import { audit } from "./audit";
+import { log } from "./log";
 import type { Client } from "pg";
 import { type ImportMessage, importMessageSchema, type ImportOrder } from "./import-shapes";
 import { FIND_CUSTOMER_SQL, FIND_PRODUCTS_SQL, INSERT_ORDER_SQL } from "./order-tools";
@@ -80,9 +82,6 @@ const INSERT_LEDGER_SQL = `
 const rowsOf = (order: ImportOrder) => order.lines.map((l) => l.rowNo);
 
 /** Logs only ids and codes: never rows, names or SQL (book lesson 19.10). */
-function log(event: string, fields: Record<string, unknown>) {
-  console.log(JSON.stringify({ event, ...fields }));
-}
 
 /** Postgres refused the values themselves (classes 22 data exception and 23 constraint violation). */
 const isDataError = (error: unknown) => /^2[23]/.test(String((error as { code?: string }).code ?? ""));
@@ -185,6 +184,9 @@ async function handleImportMessage(db: D1Database, body: unknown, messageId: str
   }
   if (row.status !== "queued") return;
 
+  const counts: Record<string, number> = { imported: 0, failed: 0, skipped: 0 };
+  const record = (result: string) =>
+    audit({ orgId: ctx.orgId, userId: ctx.userId, via: "background", action: "import_orders", result, requestId: ctx.requestId, details: { importId, ...counts } });
   for (const order of message.orders) {
     // Authority at run time: a message holds up to 50 orders, so the person's
     // membership and role are read again right before each one is written.
@@ -194,12 +196,14 @@ async function handleImportMessage(db: D1Database, body: unknown, messageId: str
         ? "Stopped: the person who started this import is no longer a member of the company. Rows not yet imported were not written."
         : "Stopped: the person who started this import is no longer a company admin. Rows not yet imported were not written.";
       await forTenant(now.ctx, (client) => client.query(REFUSE_SQL, [ctx.orgId, importId, reason]));
-      log("import_refused", { orgId: ctx.orgId, importId, member: now.authority.member });
+      record(now.authority.member ? "forbidden" : "not_a_member");
       return;
     }
     const result = await importOrder(now.ctx, importId, order);
-    if (result === "refused") return;
+    if (result === "refused") return record("refused");
+    counts[result] += 1;
   }
+  record("ok");
 }
 
 /** Handles one message of the dead-letter queue: closes out its rows as failed. */

@@ -1,3 +1,4 @@
+import { errorCode, log } from "./log";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
@@ -132,7 +133,9 @@ export async function runProblem(reportId: string): Promise<string | null> {
   try {
     const run = await (await env.SALES_REPORTS.get(reportId)).status();
     if (run.status === "errored" || run.status === "terminated") {
-      return `The background run ${run.status === "errored" ? "stopped with an error" : "was stopped"}${run.error ? `: ${run.error.message}` : ""}.`;
+      // Fixed words: the run's own error text can hold internal details.
+      if (run.error) log("report_run_stopped", { reportId, code: errorCode(run.error) }, "warn");
+      return `The background run ${run.status === "errored" ? "stopped with an error" : "was stopped"}.`;
     }
     return null;
   } catch {
@@ -342,7 +345,7 @@ export async function startReport(
   try {
     await env.SALES_REPORTS.create({ id: reportId, params });
   } catch (error) {
-    console.error(JSON.stringify({ event: "report_start_error", orgId, reportId, message: String(error).slice(0, 200) }));
+    log("report_start_error", { orgId, reportId, code: errorCode(error) }, "error");
     await safely(() =>
       forTenant(ctx, (client) =>
         client.query(END_REPORT_SQL, [orgId, reportId, "failed", "The background run couldn't be started. Start the report again in a minute."]),
@@ -486,7 +489,7 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
         const run = await env.SALES_REPORTS.get(row.report_id);
         await run.sendEvent({ type: DECISION_EVENT, payload });
       } catch (error) {
-        console.error(JSON.stringify({ event: "report_decision_error", orgId, reportId: row.report_id, message: String(error).slice(0, 200) }));
+        log("report_decision_error", { orgId, reportId: row.report_id, code: errorCode(error) }, "error");
         return toolError(
           `The decision couldn't be delivered: the background run of report ${report_id} isn't waiting any more. ` +
             "Check it with get_report_status; if it still shows awaiting_approval, start a new report.",

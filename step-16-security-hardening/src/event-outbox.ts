@@ -1,3 +1,5 @@
+import { audit } from "./audit";
+import { errorCode, log } from "./log";
 import { env } from "cloudflare:workers";
 import type { Client } from "pg";
 import { z } from "zod";
@@ -214,7 +216,7 @@ export async function publishOutboxEvent(ctx: TenantContext, event: OutboxEvent)
   try {
     await env.EVENTS.send(message);
   } catch (error) {
-    log("event_publish_failed", { orgId: event.orgId, eventId: event.eventId, error: String(error).slice(0, 200) });
+    log("event_publish_failed", { orgId: event.orgId, eventId: event.eventId, code: errorCode(error) });
     return;
   }
   try {
@@ -222,7 +224,7 @@ export async function publishOutboxEvent(ctx: TenantContext, event: OutboxEvent)
   } catch (error) {
     // The queue already has the message; only the mark failed. A later sweep
     // sends the same eventId again, which consumers deduplicate.
-    log("event_mark_published_failed", { orgId: event.orgId, eventId: event.eventId, error: String(error).slice(0, 200) });
+    log("event_mark_published_failed", { orgId: event.orgId, eventId: event.eventId, code: errorCode(error) });
   }
 }
 
@@ -259,10 +261,14 @@ export async function sweepOutbox(db: D1Database): Promise<void> {
         { readOnly: true },
       );
     } catch (error) {
-      log("event_sweep_read_failed", { orgId: organization.id, error: String(error).slice(0, 200) });
+      log("event_sweep_read_failed", { orgId: organization.id, code: errorCode(error) });
       continue;
     }
     for (const event of pending) await publishOutboxEvent(ctx, event);
+    // No person is behind this: the line carries the sweep's own identity.
+    if (pending.length > 0) {
+      audit({ orgId: ctx.orgId, userId: ctx.userId, via: "background", action: "republish_events", result: "ok", requestId: ctx.requestId, details: { events: pending.length } });
+    }
   }
 }
 
@@ -343,6 +349,3 @@ export async function recentOutboxEvents(ctx: TenantContext, name: EventName | n
 }
 
 /** Logs only ids and codes: never payloads, URLs, secrets or SQL. */
-function log(event: string, fields: Record<string, unknown>) {
-  console.log(JSON.stringify({ event, ...fields }));
-}

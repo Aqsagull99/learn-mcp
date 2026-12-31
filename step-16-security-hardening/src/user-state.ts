@@ -1,3 +1,4 @@
+import { log } from "./log";
 import { DurableObject, exports } from "cloudflare:workers";
 import { MAX_LINES, MAX_QUANTITY } from "./order-tools";
 import { type TenantContext, tenantObjectName } from "./tenant";
@@ -83,6 +84,9 @@ export interface WebhookSubscription {
   /** Epoch ms after which the subscription expires, or null when it does not. */
   refreshBefore: number | null;
 }
+
+/** How many live webhook subscriptions one person may have in a company (step 16). */
+export const MAX_WEBHOOKS_PER_PERSON = 5;
 
 /** What subscribeWebhook writes. */
 export type WebhookSubscriptionInput = Omit<WebhookSubscription, "createdAt">;
@@ -347,8 +351,9 @@ export class UserState extends DurableObject<Env> {
    * Adds or refreshes a webhook subscription. Idempotent on the derived id:
    * a refresh updates the URL/secret/TTL and keeps the original start cursor
    * while the subscription is still live. An expired subscription starts fresh.
+   * Null when the person already has the most they may have; renewing one always works.
    */
-  subscribeWebhook(caller: StateOwner, input: WebhookSubscriptionInput, now = Date.now()): WebhookSubscription {
+  subscribeWebhook(caller: StateOwner, input: WebhookSubscriptionInput, now = Date.now()): WebhookSubscription | null {
     this.checkOwner(caller);
     const sql = this.ctx.storage.sql;
     const existing = sql
@@ -358,6 +363,10 @@ export class UserState extends DurableObject<Env> {
       )
       .toArray()[0];
     const live = existing != null && (existing.refresh_before == null || existing.refresh_before > now);
+    const { others } = sql
+      .exec<{ others: number }>("SELECT count(*) AS others FROM event_subscriptions WHERE id <> ? AND (refresh_before IS NULL OR refresh_before > ?)", input.id, now)
+      .one();
+    if (others >= MAX_WEBHOOKS_PER_PERSON) return null;
     const startCursor = live ? existing.start_cursor : input.startCursor;
     const createdAt = live ? existing.created_at : now;
     sql.exec(
@@ -498,7 +507,7 @@ export class UserState extends DurableObject<Env> {
     if (expiresAt <= now) {
       this.deleteDraft();
       const owner = this.ctx.storage.sql.exec<{ org_id: string }>("SELECT org_id FROM owner WHERE id = 1").toArray()[0];
-      console.log(JSON.stringify({ event: "draft_expired", orgId: owner?.org_id }));
+      log("draft_expired", { orgId: owner?.org_id });
     } else {
       // Changed since this alarm was set: wait for the new 24 hours.
       await this.ctx.storage.setAlarm(expiresAt);

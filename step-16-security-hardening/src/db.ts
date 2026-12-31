@@ -1,3 +1,4 @@
+import { errorCode, log } from "./log";
 import { Client } from "pg";
 
 /**
@@ -36,7 +37,7 @@ export async function withClient<T>(connectionString: string, work: (client: Cli
   // emitters throw that error, and the whole request crashes as an unhandled
   // error. With one, we log it and the query that was running fails normally.
   client.on("error", (error) => {
-    console.error(JSON.stringify({ event: "db_connection_error", message: error.message }));
+    log("db_connection_error", { code: errorCode(error) }, "error");
   });
 
   await client.connect();
@@ -45,7 +46,7 @@ export async function withClient<T>(connectionString: string, work: (client: Cli
   } finally {
     // Closing can fail if the connection already dropped; the work is done, so only log it.
     await client.end().catch((error: Error) => {
-      console.error(JSON.stringify({ event: "db_close_error", message: error.message }));
+      log("db_close_error", { code: errorCode(error) }, "error");
     });
   }
 }
