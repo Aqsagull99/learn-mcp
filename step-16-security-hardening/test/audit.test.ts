@@ -1,11 +1,17 @@
+import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { readRpc } from "../src/audit";
+import { EVENTS_QUEUE, type EventQueueMessage, sweepOutbox } from "../src/event-outbox";
+import { IMPORT_QUEUE } from "../src/import-consumer";
+import { planImport, toMessages } from "../src/import-shapes";
+import worker from "../src/index";
 import { SCOPES } from "../src/scopes";
-import { tenantObjectName } from "../src/tenant";
-import { MAX_WEBHOOKS_PER_PERSON, ownerOf, userStateFor } from "../src/user-state";
+import { DEFAULT_CALLS_PER_MINUTE, MAX_WEBHOOKS_PER_PERSON, ownerOf, userStateFor } from "../src/user-state";
 import { seedSales } from "./fixture";
-import { callOnce, companyOf, mcp, ORIGIN, signToken, signUp } from "./oauth";
+import { callOnce, callTool, companyOf, mcp, ORIGIN, signToken, signUp } from "./oauth";
+import { asOwnerFor } from "./test-env";
+import { withWillingEndpoint } from "./webhook-endpoint";
 
 // The audit log and the limit on every request (step 16, risks 5, 6 and 7 in SECURITY.md).
 
@@ -94,13 +100,90 @@ describe("the audit log", () => {
   });
 });
 
-describe("the limit on every request", () => {
-  /** Uses up one person's allowance. The limiter counts in fixed minutes, so this keeps going until it says no. */
-  async function useUp(user: string) {
-    const key = tenantObjectName({ orgId, userId: user, role: "member", tier: "shared", requestId: "req_limit" });
-    let calls = 0;
-    while ((await env.CALL_LIMITER.limit({ key })).success) if (++calls > 1000) throw new Error("The limiter never said no.");
+describe("the audit log of work in the background", () => {
+  /** Hands messages to the Worker's own queue handler. */
+  async function deliver(queue: string, bodies: unknown[]) {
+    const batch = createMessageBatch(queue, bodies.map((body, i) => ({ id: `m-${i}-${crypto.randomUUID()}`, timestamp: new Date(), attempts: 1, body })));
+    await worker.queue(batch as MessageBatch<never>, env);
+    await getQueueResult(batch, createExecutionContext());
   }
+
+  it("names the person an import runs for, and says when their right was gone", async () => {
+    const plan = planImport("order_ref,order_date,customer,product,quantity,unit_price\nAU-1,2026-03-01,Shop A,Green Tea,1,");
+    const run = async (userId: string) => {
+      const importId = crypto.randomUUID();
+      await asOwnerFor(orgId, (client) =>
+        client.query("insert into imports (org_id, import_id, created_by, total_rows, total_orders) values ($1, $2, $3, 1, 1)", [orgId, importId, userId]),
+      );
+      return { importId, lines: await auditOf(() => deliver(IMPORT_QUEUE, toMessages(plan.orders, importId, { orgId, userId, requestId: "req_audit" }))) };
+    };
+    const allowed = await run(adminId);
+    expect(allowed.lines).toMatchObject([
+      { orgId, userId: adminId, via: "background", action: "import_orders", result: "ok", requestId: "req_audit", importId: allowed.importId, imported: 1, failed: 0 },
+    ]);
+    expect(JSON.stringify(allowed.lines)).not.toContain("Shop A");
+    // A plain member, as an admin is after a demotion.
+    expect((await run(memberId)).lines).toMatchObject([{ userId: memberId, action: "import_orders", result: "forbidden", imported: 0 }]);
+  });
+
+  it("records a webhook being added, the data that left for it, and the sweep under its own identity", async () => {
+    // The queue is down for this order, so its event waits for the scheduled sweep.
+    const sent: EventQueueMessage[] = [];
+    const send = vi.spyOn(env.EVENTS, "send").mockRejectedValue(new Error("queue down"));
+    const url = "https://hooks.example.com/path-with-a-key";
+    const secret = `whsec_${btoa("audit-test-signing-key-012345678")}`;
+    const subscribed = await auditOf(() =>
+      withWillingEndpoint(() => mcp(admin, "events/subscribe", { name: "order.created", arguments: {}, delivery: { mode: "webhook", url, secret }, cursor: null })),
+    );
+    expect(subscribed).toMatchObject([{ userId: adminId, action: "events/subscribe", result: "ok" }]);
+    expect((await callTool(admin, "create_order", { customer: "Shop A", items: [{ product: "Cake", quantity: 1 }] })).isError).toBeFalsy();
+
+    send.mockImplementation(async (body) => {
+      sent.push(body as EventQueueMessage);
+      return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } } as never;
+    });
+    const swept = (await auditOf(() => sweepOutbox(env.DB))).filter((line) => line.orgId === orgId);
+    expect(swept).toMatchObject([{ userId: "service:events", via: "background", action: "republish_events", result: "ok" }]);
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 200 }));
+    const delivered = await auditOf(() => deliver(EVENTS_QUEUE, sent.filter((message) => message.tenant.orgId === orgId)));
+    expect(delivered).toMatchObject([{ orgId, userId: adminId, via: "background", action: "webhook_delivery", result: "delivered", host: "hooks.example.com" }]);
+    expect(JSON.stringify([...subscribed, ...delivered])).not.toMatch(/path-with-a-key|whsec|Shop A/);
+  });
+
+  it("keeps the id of a member who was removed, and not their email", async () => {
+    const { userId } = await signUp("audit-removed");
+    await env.DB.prepare(`update "member" set "organizationId" = ?, "role" = 'member' where "userId" = ?`).bind(orgId, userId).run();
+    const email = await env.DB.prepare('select "email" from "user" where "id" = ?').bind(userId).first<string>("email");
+    const written = vi.spyOn(console, "log").mockImplementation(() => {});
+    expect((await callTool(admin, "remove_member", { email })).isError).toBeFalsy();
+    const text = written.mock.calls.map(([line]) => String(line)).join("\n");
+    expect(text).toContain('"event":"member_removed"');
+    expect(text).toContain(`"removedUserId":"${userId}"`);
+    expect(text).not.toContain(String(email));
+  });
+});
+
+describe("the limit on every request", () => {
+  const person = (user: string) => ({ orgId, userId: user, role: "member", tier: "shared", requestId: "req_limit" }) as const;
+
+  /** Uses up one person's allowance. */
+  async function useUp(user: string) {
+    const ctx = person(user);
+    let calls = 0;
+    while ((await userStateFor(ctx).takeCallSlot(ownerOf(ctx))) === 0) if (++calls > 1000) throw new Error("The limiter never said no.");
+  }
+
+  it("allows exactly the limit in a minute, then says how long to wait, also when calls arrive together", async () => {
+    expect(Number(env.CALLS_PER_MINUTE)).toBe(DEFAULT_CALLS_PER_MINUTE);
+    const ctx = person("user_exact");
+    const start = Date.UTC(2026, 11, 31, 10, 0, 0);
+    const take = (at: number) => userStateFor(ctx).takeCallSlot(ownerOf(ctx), at);
+    const together = await Promise.all(Array.from({ length: DEFAULT_CALLS_PER_MINUTE + 30 }, () => take(start)));
+    expect(together.filter((wait) => wait === 0)).toHaveLength(DEFAULT_CALLS_PER_MINUTE);
+    expect(await take(start + 20_000)).toBe(40);
+    expect(await take(start + 60_000)).toBe(0);
+  });
 
   it("refuses reads, polls and listings past the limit, records it, and leaves other people alone", async () => {
     await useUp(memberId);
@@ -111,7 +194,7 @@ describe("the limit on every request", () => {
       for (const [method, params] of [["events/poll", { name: "order.created" }], ["tools/list", {}]] as const) {
         const response = await mcp(member, method, params);
         expect(response.status, method).toBe(429);
-        expect(response.headers.get("retry-after")).toBe("60");
+        expect(response.headers.get("retry-after")).toMatch(/^[1-6]?\d$/);
         expect(await response.json()).toMatchObject({ id: 1, error: { code: -32025 } });
       }
     });

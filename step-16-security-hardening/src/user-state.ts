@@ -66,6 +66,9 @@ export const WRITE_WINDOW_MS = 60 * 1000;
 /** Write calls one person may make per window, unless WRITE_CALLS_PER_MINUTE in cloudflare.config.ts says otherwise. */
 export const DEFAULT_WRITE_CALLS_PER_MINUTE = 20;
 
+/** MCP requests of any kind one person may make per minute, unless CALLS_PER_MINUTE says otherwise (step 16). */
+export const DEFAULT_CALLS_PER_MINUTE = 120;
+
 /** The answer to "may this person make one more write call now?" */
 export type WriteSlot = { ok: true; limit: number; remaining: number } | { ok: false; limit: number; retryAfterSeconds: number; retryAt: string };
 
@@ -126,6 +129,11 @@ export class UserState extends DurableObject<Env> {
       );
       CREATE TABLE IF NOT EXISTS write_calls (
         at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS call_window (
+        id         INTEGER PRIMARY KEY CHECK (id = 1),
+        started_at INTEGER NOT NULL,
+        calls      INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS event_subscriptions (
         id             TEXT PRIMARY KEY,
@@ -516,10 +524,31 @@ export class UserState extends DurableObject<Env> {
 
   // ---------- the rate limit ----------
 
-  /** The limit from the Worker's config, read here so no caller can choose its own. */
-  private writeLimit(): number {
-    const configured = Number(this.env.WRITE_CALLS_PER_MINUTE);
-    return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_WRITE_CALLS_PER_MINUTE;
+  /** A limit from the Worker's config, read here so no caller can choose its own. */
+  private limitFrom(value: string, otherwise: number): number {
+    const configured = Number(value);
+    return Number.isInteger(configured) && configured > 0 ? configured : otherwise;
+  }
+
+  /**
+   * Counts one MCP request of any kind (step 16). Returns 0 when it may go on,
+   * or the seconds to wait. A window starts at the first request and lasts a
+   * minute. Reads are frequent, so this keeps one row with a count, not one
+   * row per call, and a refused request writes nothing.
+   */
+  takeCallSlot(caller: StateOwner, now = Date.now()): number {
+    this.checkOwner(caller);
+    const sql = this.ctx.storage.sql;
+    const window = sql.exec<{ started_at: number; calls: number }>("SELECT started_at, calls FROM call_window WHERE id = 1").toArray()[0];
+    if (!window || now >= window.started_at + WRITE_WINDOW_MS) {
+      sql.exec("INSERT INTO call_window (id, started_at, calls) VALUES (1, ?, 1) ON CONFLICT (id) DO UPDATE SET started_at = excluded.started_at, calls = 1", now);
+      return 0;
+    }
+    if (window.calls >= this.limitFrom(this.env.CALLS_PER_MINUTE, DEFAULT_CALLS_PER_MINUTE)) {
+      return Math.max(1, Math.ceil((window.started_at + WRITE_WINDOW_MS - now) / 1000));
+    }
+    sql.exec("UPDATE call_window SET calls = calls + 1 WHERE id = 1");
+    return 0;
   }
 
   /**
@@ -532,7 +561,7 @@ export class UserState extends DurableObject<Env> {
   takeWriteSlot(caller: StateOwner, now = Date.now()): WriteSlot {
     this.checkOwner(caller);
     const sql = this.ctx.storage.sql;
-    const limit = this.writeLimit();
+    const limit = this.limitFrom(this.env.WRITE_CALLS_PER_MINUTE, DEFAULT_WRITE_CALLS_PER_MINUTE);
     sql.exec("DELETE FROM write_calls WHERE at <= ?", now - WRITE_WINDOW_MS);
     const { n, oldest } = sql.exec<{ n: number; oldest: number | null }>("SELECT count(*) AS n, min(at) AS oldest FROM write_calls").one();
     if (n >= limit) {

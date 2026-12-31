@@ -1,6 +1,6 @@
 # Security: threat model for learn-mcp-step-16
 
-**Status (2026-12-31): every risk has a fix in code or a written procedure, and several keep a leftover, named in their sections.** Step 16 isn't deployed yet, so nothing here has been checked on the live server.
+**Status (2026-12-31): every risk has a fix in code or a written procedure, and several keep a leftover, named in their sections.** Section 11 names the test that proves each one. Deployed on 2026-12-31, and the main controls were checked on the live server (section 12).
 
 ## 1. Scope and method
 
@@ -169,8 +169,9 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 
 - **Attack:** a free account loops over searches, or subscribes many slow webhooks.
 - **Fix:** `callLimit` in `src/rate-limit.ts` allows each person 120 MCP requests a minute: reads, searches, `events/poll`, `tasks/*` and webhook renewals. Several calls in one request are refused. Writes keep their stricter limit of 20. Accepting an invitation is limited too.
-- **Leftover:** Cloudflare's limiter counts per location, so it is approximate, and it lets requests through if it fails (the write limit doesn't). There is no company-wide quota until step 20, sign-up is open, and events are still delivered one at a time.
-- **Test:** `test/audit.test.ts`: reads, polls and listings are refused past the limit, and another person isn't affected.
+- **Found on the live server:** the first version used Cloudflare's rate limiting binding. It passed its test on this computer, but live it let 200 quick requests through a limit of 120. The count is now in the person's `UserState`, like the write limit, and is exact.
+- **Leftover:** if the count can't be read, a request goes through (a write doesn't). There is no company-wide quota until step 20, sign-up is open, and events are still delivered one at a time.
+- **Test:** `test/audit.test.ts`: reads, polls and listings are refused past the limit, and another person isn't affected. 150 requests at the same moment get exactly 120 answers.
 
 ### 8. Stale authority part-way through an import (Medium): fixed
 
@@ -186,7 +187,7 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 - **What was wrong:** the consent page showed the client's name, but not where the code would be sent.
 - **Fix:** `consentPage` in `src/pages.ts` now shows the address, the permissions asked for, and a warning when the address is a program on the user's own computer. The request is signed, so an edited page address is refused.
 - **Leftover:** anyone can still register a client, because some clients need it. The user must read the address.
-- **Test:** `test/scopes.test.ts` checks that the page has these parts. The real page is checked by hand after the deploy.
+- **Test:** `test/scopes.test.ts` checks that the page has these parts. The real page still has to be looked at by hand.
 
 ### 10. Someone registers a colleague's email first (Medium): procedure written, with a leftover
 
@@ -236,7 +237,7 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 
 ## 6. Cross-tenant attacks
 
-A leak between companies would be **critical**. I found no open path in the code. Two independent guards protect business rows: the tool's own company filter and row-level security in Postgres. These tests exist, and they passed in the full run of 2026-12-30.
+A leak between companies would be **critical**. I found no open path in the code. Two independent guards protect business rows: the tool's own company filter and row-level security in Postgres. These tests passed again on 2026-12-31.
 
 | Attack | What stops it | Existing test |
 | --- | --- | --- |
@@ -317,3 +318,56 @@ Background work can outlive the right that started it. Each handler must read th
 1. Run `npm run db:connector-password -- .secrets.db-prod`. The old password stops working at once.
 2. Straight away, put the new password in both Hyperdrive configs (`learn-mcp-step-16-db` and `learn-mcp-step-16-db-acme`) with `cf hyperdrive edit` and its `--body` option (it has no password flag), in your own terminal. Keep query caching off.
 3. Update `.env` for local work, and call one tool to check.
+
+## 11. The test that proves each fix
+
+All 504 tests in 38 files passed on 2026-12-31. To run one: `npx vitest run test/untrusted.test.ts`.
+
+| Risk | Test file | Test |
+| --- | --- | --- |
+| 1 | `test/confirm.test.ts` | has expired (and the same state, not expired, works) |
+| 1 | `test/confirm.test.ts` | was given for other arguments |
+| 1 | `test/confirm.test.ts` | was given in another company, even to the same person |
+| 1 | `test/confirm.test.ts` | is refused with a token that was made up, used, for other arguments, or from another user or company |
+| 1 | `test/confirm.test.ts` | is every tool marked destructive, plus the ones that add something permanent |
+| 2 | `test/untrusted.test.ts` | in CSV names and a display name reaches the model marked as data, and obeying it writes nothing |
+| 2 | `test/widgets.test.ts` | is only ever drawn by React, which escapes it: no widget writes raw HTML or builds a link |
+| 3 | `test/scopes.test.ts` | lets a read-only app read, and refuses every other tool with 403 insufficient_scope |
+| 3 | `test/scopes.test.ts` | another server's audience |
+| 4 | `test/tenancy/company.test.ts` | refuses an invitation whose sender was removed or demoted since, and removing them cancels it |
+| 5 | `test/audit.test.ts` | records who called which tool, when and with what result, and nothing else |
+| 5 | `test/audit.test.ts` | never holds an argument, an email or text the client chose |
+| 5 | `test/audit.test.ts` | names the person an import runs for, and says when their right was gone |
+| 6 | `test/audit.test.ts` | refuses one more than the cap, still renews an old one, and frees a place when one is removed or expires |
+| 6 | `test/audit.test.ts` | records a webhook being added, the data that left for it, and the sweep under its own identity |
+| 7 | `test/audit.test.ts` | allows exactly the limit in a minute, then says how long to wait, also when calls arrive together |
+| 7 | `test/audit.test.ts` | refuses reads, polls and listings past the limit, records it, and leaves other people alone |
+| 8 | `test/import-consumer.test.ts` | writes the first order and stops before the second when the person is removed (or demoted) between them |
+| 8 | `test/events.test.ts` | sends nothing to a member removed while the same event was being delivered to someone else |
+| 9 | `test/scopes.test.ts` | shows the address and permissions the app asked for |
+| 10 | `test/tenancy/company.test.ts` | is accepted only by a signed-in user whose verified email matches it |
+| 11 | `test/events.test.ts` | accepts a public https URL and rejects local, private, plain-http and credential URLs |
+| 12 | `test/secrets.test.ts` | leaves no password, token, key, webhook secret or email in any log line or reply |
+| 12 | `test/secrets.test.ts` | needs the old signing key deleted after the new secret is set, as SECURITY.md says |
+| 13 | `test/secrets.test.ts` | reach neither the caller nor the log with their own text |
+| 14 | `test/untrusted.test.ts` | gives the order form an email only where two customers share a name |
+| 15 | `test/untrusted.test.ts` | can read its outbox but can't write an order or read one |
+
+**What tests can't prove:** the procedure in risk 10, the leftovers named in each risk, and how a real model behaves. For risk 2 the test assumes the worst case, a model that obeys the injected text.
+
+## 12. Checked on the live server (2026-12-31)
+
+Run against the deployed Worker with throwaway accounts:
+
+| Check | Result |
+| --- | --- |
+| No token, or a made-up one | 401 |
+| A read-only app calls a write tool | 403 |
+| `invite_member`, in a client with forms and one without | Asks first, nothing sent |
+| A guessed report id | Refused |
+| 200 quick requests from one person | 120 allowed in the minute, the rest 429; another person not affected |
+| Another company polls events | Sees nothing |
+| Live log lines during these checks | One audit line per request; no token, cookie or email |
+| Many sign-ups from one address | 429 |
+
+Not checked live: webhook delivery to a real endpoint, and the rotation steps in section 10.

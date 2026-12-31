@@ -1,6 +1,6 @@
 # Step 16 notes: Security hardening
 
-**Live MCP server:** `https://learn-mcp-step-16.aqsabravegirl3.workers.dev/mcp` (not deployed yet)
+**Live MCP server:** `https://learn-mcp-step-16.aqsabravegirl3.workers.dev/mcp` (deployed 2026-12-31)
 
 Route: On my own
 Hours: in class ___ · at home ___ · total ___
@@ -12,7 +12,7 @@ Nothing that the Worker uses is shared with step 15, so step 15 stays live while
 | Resource | Name | Status |
 | --- | --- | --- |
 | Cloudflare account | the third account (`cf` profile `bootcamp-3`, account starts `fd395d60`) | profile bound to this folder 2026-12-30; steps 11 to 15 stay on `bootcamp-2`, whose 10 free Hyperdrive configs are all used |
-| Worker, Workflow, Durable Object, cron | `learn-mcp-step-16`, `learn-mcp-step-16-sales-report`, `UserState`, `*/5 * * * *` | created by the first deploy |
+| Worker, Workflow, Durable Object, cron | `learn-mcp-step-16`, `learn-mcp-step-16-sales-report`, `UserState`, `*/5 * * * *` | created by the first deploy, 2026-12-31 |
 | D1 (sign-in data) | `learn-mcp-step-16-auth` (id `91a0c50f-9c37-4566-9fd3-dc5db9e74e76`) | created 2026-12-30 in APAC; both auth migrations applied locally, then remotely |
 | KV (settings cache) | `learn-mcp-step-16-settings` (id `72398e39145d4d098f4d649e3c1a5c1b`) | created 2026-12-30 |
 | Queues | `learn-mcp-step-16-order-imports`, `learn-mcp-step-16-events`, and a `-dlq` for each | created 2026-12-30 |
@@ -52,7 +52,13 @@ Nothing that the Worker uses is shared with step 15, so step 15 stays live while
    - **Found and fixed:** the MCP SDK sent the raw text of unexpected errors to the user (`src/safe-errors.ts`), Better Auth's logger could write emails, and ten log lines kept raw error text. Now only `src/log.ts` writes logs, with codes instead of messages.
    - **Secret search:** the real values from every step's local secret files appear in no file and nowhere in the Git history.
    - **Rotation:** `SECURITY.md` section 10 covers every secret. A test proved one order that matters: after a new `BETTER_AUTH_SECRET`, the old signing key must be deleted, or no one can get a token.
-   - **Limits:** 120 MCP requests a minute per person, through Cloudflare's rate limiting binding (`CALL_LIMITER`, namespace 1601, this step's own), beside the 20 writes. At most 5 live webhook subscriptions per person.
+   - **Limits:** 120 MCP requests a minute per person, at first through Cloudflare's rate limiting binding, beside the 20 writes. Item 7 replaced it. At most 5 live webhook subscriptions per person.
    - **Audit log:** one line per request in Workers Logs: time, company, user, app, tool, result, duration and request id. No arguments or answers.
    - **Checks:** `npm run typecheck` passes, and all 500 tests in 38 files pass, run in parts. With four of the new protections removed on purpose, 5 tests failed, as they should.
    - **Not checked yet:** the audit lines and the limiter on Cloudflare itself, until the deploy. The rotation steps haven't been run on the live server.
+
+7. **Tests for each risk, and the deploy (2026-12-31).**
+   - **Tests:** `SECURITY.md` section 11 names the test for each of the 15 risks. Audit lines for background work had no test, so I added three. All 504 tests in 38 files pass, run in parts. In one part, three tests failed while the computer was stalled (one 30-second test took 504 seconds); both files passed completely when rerun.
+   - **Deploy:** the first deploy created the Worker. A new Worker's secrets can't be set before it exists, so Claude generated both into a temporary file outside the repo, deployed with `npm run deploy -- --secrets-file <file>` and deleted the file. The values were never shown. Current version: `69a4d770-6ed7-4476-acdd-5045fae41742`.
+   - **A problem only the live server showed:** Cloudflare's rate limiting binding passed locally, but let 200 quick requests through a limit of 120. The count moved to the `UserState` Durable Object, and the second deploy refuses the 121st request.
+   - **Live checks:** `SECURITY.md` section 12. `npm run events:client` also passes against the live server. These left a few throwaway test companies in the step 16 databases.
