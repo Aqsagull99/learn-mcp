@@ -83,7 +83,7 @@ async function connect(cookie) {
     response_type: "code",
     client_id: client.client_id,
     redirect_uri: REDIRECT_URI,
-    scope: "openid profile email offline_access",
+    scope: "openid profile email offline_access stockroom:read stockroom:write stockroom:admin stockroom:webhooks",
     state: "tasks-client-state",
     code_challenge: challenge,
     code_challenge_method: "S256",

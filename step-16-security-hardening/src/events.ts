@@ -11,6 +11,7 @@ import type { TenantContext } from "./tenant";
 import { READ_ONLY, safely } from "./tool-helpers";
 import { checkWebhookUrl, decodeWebhookSecret, verifyWebhookEndpoint } from "./webhook";
 import { ownerOf, userStateFor, type WebhookSubscription } from "./user-state";
+import { NEEDS } from "./scopes";
 
 /**
  * The MCP Events extension (io.modelcontextprotocol/events, spec 2026-07-28)
@@ -222,6 +223,7 @@ export function registerEvents(server: McpServer, ctx: TenantContext): void {
   server.registerTool(
     "list_recent_events",
     {
+      scopeChallenge: NEEDS.read,
       title: "List recent business events (fallback for clients without Events)",
       description:
         "Shows the signed-in user's company's most recent business events, newest first: order.created and " +

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { COMPARISON_NAMES, COMPARISONS, QUESTION_NAMES, QUESTIONS } from "./questions";
 import { forTenant, type TenantContext } from "./tenant";
 import { asText, dateRangeError, isoDate, parameterCount, READ_ONLY, type Row, rowSchema, safely } from "./tool-helpers";
+import { NEEDS } from "./scopes";
 
 // The tables describe_schema explains. A fixed list, so it never reaches outside the design.
 const SCHEMA_TABLES = ["customers", "categories", "products", "orders", "order_items"] as const;
@@ -50,6 +51,7 @@ export function registerSalesTools(server: McpServer, ctx: TenantContext): void 
   server.registerTool(
     "describe_schema",
     {
+      scopeChallenge: NEEDS.read,
       title: "Describe the sales database",
       description:
         "Describe the design of the company's sales database: its five tables (customers, categories, products, " +
@@ -96,6 +98,7 @@ export function registerSalesTools(server: McpServer, ctx: TenantContext): void 
   server.registerTool(
     "answer_business_question",
     {
+      scopeChallenge: NEEDS.read,
       title: "Answer a sales question",
       description:
         "Answer one of ten fixed business questions from the signed-in user's company sales, optionally for a date range. " +
@@ -149,6 +152,7 @@ export function registerSalesTools(server: McpServer, ctx: TenantContext): void 
   server.registerTool(
     "compare_designs",
     {
+      scopeChallenge: NEEDS.read,
       title: "Compare the flat spreadsheet with the normalized tables",
       description:
         "Ask the same question of the company's old flat sales spreadsheet (staging.flat_sales) and of the normalized " +

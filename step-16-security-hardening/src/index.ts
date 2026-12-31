@@ -1,5 +1,5 @@
 import { requireMcpAuth } from "@better-auth/mcp";
-import { McpServer } from "@modelcontextprotocol/server";
+import { bearerAuthChallengeResponse, getOAuthProtectedResourceMetadataUrl, McpServer, OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
@@ -19,6 +19,7 @@ import { registerPolicyTools } from "./policy-tools";
 import { registerReportTasks } from "./report-tasks";
 import { registerReportTools } from "./report-tools";
 import { registerSalesTools } from "./sales-tools";
+import { ALL_SCOPES, requireMethodScopes, SCOPES, withoutCredentials } from "./scopes";
 import { registerSkills } from "./skills";
 import { resolveTenant, type TenantContext, TenantError } from "./tenant";
 import { registerWidgets } from "./widgets";
@@ -70,6 +71,8 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   registerSkills(server, ctx);
   // Events (step 15): events/list, events/poll and webhook subscribe/unsubscribe.
   registerEvents(server, ctx);
+  // Each tool declares its own scope; this adds the tasks/* and events/* methods (step 16).
+  requireMethodScopes(server);
   return server;
 }
 
@@ -144,6 +147,8 @@ export default {
       // requireMcpAuth checks the token's signature, issuer, audience (this /mcp)
       // and expiry. Without a valid token it answers 401 and tells the client
       // where to sign in.
+      const resource = `${env.BETTER_AUTH_URL}/mcp`;
+      const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(new URL(resource));
       const protectedMcp = requireMcpAuth(
         makeAuth(),
         async (req, claims) => {
@@ -153,22 +158,36 @@ export default {
           try {
             tenant = await resolveTenant(env.DB, claims, crypto.randomUUID());
           } catch (error) {
-            if (error instanceof TenantError) return Response.json({ error: error.message }, { status: error.status });
-            throw error;
+            if (!(error instanceof TenantError)) throw error;
+            // 401: this token can never work here, so tell the client to sign in again.
+            if (error.status === 401) {
+              return bearerAuthChallengeResponse(new OAuthError(OAuthErrorCode.InvalidToken, error.message), { requiredScopes: [...ALL_SCOPES], resourceMetadataUrl });
+            }
+            // 403 with no challenge: the person left the company, and no extra scope can fix that.
+            return Response.json({ error: error.message }, { status: error.status });
           }
+          const forwarded = withoutCredentials(req);
           // The MCP handler checks the Host header, which a Worker request doesn't carry.
-          const forwarded = new Request(req, { headers: new Headers(req.headers) });
           forwarded.headers.set("host", url.host);
           return mcpHandler.fetch(forwarded, {
             authInfo: {
               token: "", // never needed by the tools, so not passed on
               clientId: String(claims.azp ?? claims.client_id ?? ""),
               scopes: String(claims.scope ?? "").split(" ").filter(Boolean),
+              expiresAt: claims.exp,
+              // Named in the 403 a tool's scope check returns, so the client knows where to ask for more.
+              resourceMetadataUrl,
               extra: { tenant },
             },
           });
         },
-        { resource: `${env.BETTER_AUTH_URL}/mcp` },
+        {
+          resource,
+          // The floor for every request, even tools/list. Each tool then asks for its own scope.
+          requiredScopes: [SCOPES.read],
+          // Named in the 401. All of them, because not every client can ask for more later.
+          challengeScopes: [...ALL_SCOPES],
+        },
       );
       return protectedMcp(request);
     }

@@ -9,6 +9,7 @@ import { forTenant, type TenantContext } from "./tenant";
 import { writeLimit } from "./rate-limit";
 import { dateRangeError, isoDate, READ_ONLY, type Row, safely, ToolInputError, toolError } from "./tool-helpers";
 import { widgetUri } from "./widgets";
+import { NEEDS, withScope } from "./scopes";
 
 /*
  * list_orders and get_sales_summary: browsing a company's orders a page at a
@@ -343,7 +344,7 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
   const run = <T>(work: (client: Client) => Promise<T>) => forTenant(ctx, work, { readOnly: true });
 
   registerAppTool(
-    server,
+    withScope(server, NEEDS.read),
     "list_orders",
     {
       title: "Orders table: browse individual orders",
@@ -402,7 +403,7 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
   );
 
   registerAppTool(
-    server,
+    withScope(server, NEEDS.read),
     "get_sales_summary",
     {
       title: "Sales chart: revenue by month, product or customer",
@@ -461,7 +462,7 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
   );
 
   registerAppTool(
-    server,
+    withScope(server, NEEDS.read),
     "open_order_form",
     {
       title: "Order form: enter a new order",
@@ -508,6 +509,7 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
   server.registerTool(
     "create_order",
     {
+      scopeChallenge: NEEDS.write,
       title: "Record a new order",
       description:
         "Record a new order for the signed-in user's company: one existing customer and one or more existing products " +

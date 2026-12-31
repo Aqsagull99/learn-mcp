@@ -26,6 +26,7 @@ import { END_REPORT_SQL } from "./sales-report-workflow";
 import { envelopeOf, forTenant, type TenantContext } from "./tenant";
 import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
 import { widgetUri } from "./widgets";
+import { NEEDS, withScope } from "./scopes";
 
 /**
  * The report tools (step 13, instruction 4). start_sales_report records a
@@ -391,7 +392,7 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
   const { orgId } = ctx;
 
   registerAppTool(
-    server,
+    withScope(server, NEEDS.write),
     "start_sales_report",
     {
       // MCP Apps (step 14): hosts that support it show the report as the TaskStatus widget, progress first.
@@ -422,6 +423,7 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
   server.registerTool(
     "approve_report",
     {
+      scopeChallenge: NEEDS.admin,
       title: "Approve or reject a sales report",
       description:
         "Company admins only. Approves (publishes) or rejects a sales report that is ready and waiting for a decision " +
@@ -494,7 +496,7 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
   );
 
   registerAppTool(
-    server,
+    withScope(server, NEEDS.read),
     "get_report_status",
     {
       // MCP Apps (step 14): hosts that support it show the report as the TaskStatus widget, progress first.

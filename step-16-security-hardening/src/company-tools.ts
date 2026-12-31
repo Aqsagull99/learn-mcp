@@ -6,6 +6,7 @@ import { getSettings, settingsSchema, updateSettings } from "./settings";
 import type { TenantContext } from "./tenant";
 import { writeLimit } from "./rate-limit";
 import { adminsOnly, READ_ONLY, toolError, ToolInputError } from "./tool-helpers";
+import { NEEDS } from "./scopes";
 
 /** What the company tools need besides the tenant context. */
 export interface CompanyToolDeps {
@@ -79,6 +80,7 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
   server.registerTool(
     "list_my_companies",
     {
+      scopeChallenge: NEEDS.read,
       title: "List the companies I belong to",
       description:
         "List every Stockroom company the signed-in user belongs to, with their role in each, and mark the one this " +
@@ -114,6 +116,7 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
   server.registerTool(
     "get_company_settings",
     {
+      scopeChallenge: NEEDS.read,
       title: "Show my company's settings",
       description:
         "Show the signed-in user's company settings: its currency, the month its financial year starts, and the sales " +
@@ -138,6 +141,7 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
   server.registerTool(
     "update_company_settings",
     {
+      scopeChallenge: NEEDS.admin,
       title: "Change my company's settings (admins only)",
       description:
         "Change one or more of the signed-in user's company settings: currency (ISO code such as PKR), " +
@@ -167,6 +171,7 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
   server.registerTool(
     "update_company_playbook",
     {
+      scopeChallenge: NEEDS.admin,
       title: "Set my company's sales playbook (admins only)",
       description:
         "Set the signed-in user's company playbook: its monthly sales target (in the company currency), its product " +
@@ -196,6 +201,7 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
   server.registerTool(
     "invite_member",
     {
+      scopeChallenge: NEEDS.admin,
       title: "Invite someone to my company (admins only)",
       description:
         "Invite a person, by email, to join the signed-in user's company as a member or an admin. The server sends no " +
@@ -239,6 +245,7 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
   server.registerTool(
     "remove_member",
     {
+      scopeChallenge: NEEDS.admin,
       title: "Remove someone from my company (admins only)",
       description:
         "Remove a member from the signed-in user's company, by email. They lose access to the company's data on their " +

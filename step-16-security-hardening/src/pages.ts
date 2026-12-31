@@ -1,6 +1,7 @@
 // The three small pages a person sees while connecting Claude or ChatGPT.
 // Each page sends the signed OAuth query from its own URL back to Better Auth
 // as `oauth_query`, so the sign-in flow resumes where it started.
+import { SCOPE_LABELS } from "./scopes";
 
 const STYLE = `
   :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
@@ -112,11 +113,30 @@ export function consentPage(): Response {
   return page(
     "Allow access",
     `<h1>Allow access?</h1>
-<p><strong id="client">An app</strong> wants to use Stockroom as you, in the company you chose: read its sales, record orders, and, if you are an admin, change its settings and its members.</p>
-<p class="muted">The app's name is what it says about itself. Allow only if you just started connecting it.</p>
+<p><strong id="client">An app</strong> wants to use Stockroom as you, in the company you chose. It will be able to:</p>
+<ul id="permissions"></ul>
+<p>You will be sent to: <strong id="destination">an unknown address</strong></p>
+<p id="local" class="error" hidden>This address is a program on your own computer. Allow only if you started that program yourself.</p>
+<p class="muted">The app's name is what it says about itself, so check the address too. Allow only if you just started connecting it.</p>
 <button id="allow">Allow</button>
 <button id="deny" class="secondary">Deny</button>`,
     `
+  // Shown from the signed request: if anyone edits it, the server refuses the Allow button.
+  const asked = new URLSearchParams(location.search);
+  const labels = ${JSON.stringify(SCOPE_LABELS)};
+  for (const scope of (asked.get("scope") || "").split(" ")) {
+    if (!labels[scope]) continue;
+    const item = document.createElement("li");
+    item.textContent = labels[scope];
+    document.getElementById("permissions").append(item);
+  }
+  try {
+    const target = new URL(asked.get("redirect_uri"));
+    // An app link such as cursor:// has no website, so show the whole link.
+    const web = target.protocol === "https:" || target.protocol === "http:";
+    document.getElementById("destination").textContent = web ? target.host : target.href;
+    document.getElementById("local").hidden = !["localhost", "127.0.0.1", "[::1]"].includes(target.hostname);
+  } catch {}
   (async () => {
     const clientId = new URLSearchParams(location.search).get("client_id");
     const response = await fetch("/api/auth/oauth2/public-client?client_id=" + encodeURIComponent(clientId || ""));

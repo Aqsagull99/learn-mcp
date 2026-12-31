@@ -1,6 +1,6 @@
 # Security: threat model for learn-mcp-step-16
 
-**Status (2026-12-30): threat model only.** The 15 risks in section 5 are open. Nothing in that section has been fixed or proven yet, and step 16 isn't deployed. Each risk gets its fix in the instruction shown (3 to 6) and its test in instruction 7.
+**Status (2026-12-30): risks 3 and 9 are fixed in code; the other 13 are open.** Step 16 isn't deployed yet. Each open risk gets its fix in the instruction shown (4 to 6).
 
 ## 1. Scope and method
 
@@ -84,13 +84,13 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 | --- | --- | --- | --- | --- | --- |
 | 1 | High | Permanent actions run without real approval | A5, A6 | 4 | Open |
 | 2 | High | Prompt injection through stored text | A6 | 5 | Open |
-| 3 | High | One token can do everything | A5 | 3 | Open |
+| 3 | High | One token can do everything | A5 | 3 | Fixed |
 | 4 | High | A removed admin can leave a way back in | A4 | 5 | Open |
 | 5 | High | No audit trail | All | 6 | Open |
 | 6 | High | Webhooks can carry data out | A3, A5, A7 | 3, 4, 6 | Open |
 | 7 | Medium | One company can slow or exhaust the service for all | A2, A7 | 6 | Open |
 | 8 | Medium | Stale authority part-way through an import | A4 | 5 | Open |
-| 9 | Medium | Look-alike OAuth client | A1 | 3 | Open |
+| 9 | Medium | Look-alike OAuth client | A1 | 3 | Fixed, with a leftover |
 | 10 | Medium | Someone registers a colleague's email first | A1 | 5 | Open |
 | 11 | Medium | Webhook address check has gaps (SSRF) | A7 | 5 | Open |
 | 12 | Medium | Secret exposure, and no rotation guide | A8 | 6 | Open |
@@ -116,14 +116,24 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 - **Planned fix:** mark untrusted text in every result that carries it. The mark is guidance only; the real limits are risks 1 and 3.
 - **Test:** to be written. An injected instruction in an order or import changes nothing without a confirmed second step.
 
-### 3. One token can do everything (High)
+### 3. One token can do everything (High): fixed
 
 - **Attack:** a stolen admin token, or a client that only needs to read, can remove members.
-- **Evidence:** `src/auth.ts` offers only `openid`, `profile`, `email` and `offline_access`. `src/index.ts` passes scopes on, and no tool checks them. Lifetimes are the library's defaults: 1 hour for access, 30 days for refresh.
-- **Today:** signature, issuer, audience and expiry are checked by `requireMcpAuth`. Refresh tokens work once. The user's token isn't passed to tools.
-- **Gap:** no least privilege between tools.
-- **Planned fix:** scopes per tool with `requireScopes`, and 403 `insufficient_scope` answers. The role check in the database stays, because a scope says what the client may do, not what the person may do.
-- **Test:** to be written. Wrong audience, wrong issuer, expired token, and a missing scope for each group of tools.
+- **What was wrong:** the token offered only sign-in scopes, and no tool checked any. The request passed to the tools also still carried the user's `Authorization` header.
+- **Fix, the token:** `requireMcpAuth` checks the signature, issuer, audience (only this `/mcp`) and expiry. Failures get 401 with a `WWW-Authenticate` challenge. Access tokens last one hour.
+- **Fix, scopes:** `src/scopes.ts` defines four. Every tool declares one through `requireScopes`, and `requireMethodScopes` covers `tasks/*` and `events/*`. A missing scope gets 403 `insufficient_scope`, naming what to ask for.
+- **Fix, no passthrough:** `withoutCredentials` removes the token before any tool can see the request.
+
+| Scope | Allows |
+| --- | --- |
+| `stockroom:read` | Every request needs it; all reading tools, `tasks/get`, `events/list` and `events/poll` |
+| `stockroom:write` | Orders, the draft order, starting reports, `tasks/update`, `tasks/cancel` |
+| `stockroom:admin` | Members, settings, playbook, policies, imports and report approval. The person must also be an admin |
+| `stockroom:webhooks` | `events/subscribe` and `events/unsubscribe` |
+
+- **What scopes don't do:** `requireScopes` only reads the token, which can be an hour old. The role comes from D1 on every request, so an admin scope never makes a member an admin.
+- **Leftover:** the first sign-in asks for all four scopes, because not every client can ask for more later. A token that was granted everything can still do everything its owner's role allows, until it expires.
+- **Test:** `test/scopes.test.ts`.
 
 ### 4. A removed admin can leave a way back in (High)
 
@@ -149,7 +159,8 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 - **Evidence:** `events/subscribe` in `src/events.ts` needs no admin role, and there is no limit on subscriptions. Other people can't see that one exists.
 - **Today:** the address must answer a signed challenge. A subscription lasts at most 24 hours before it must be renewed. Removed members get nothing.
 - **Gap:** no company approval, overview or cap.
-- **Planned fix:** a scope for webhooks, an admin decision or allowlist, a cap per person, and audit lines for subscribe and unsubscribe.
+- **Done so far:** subscribing needs the `stockroom:webhooks` scope (instruction 3).
+- **Planned fix:** an admin decision or allowlist, a cap per person, and audit lines for subscribe and unsubscribe.
 - **Test:** to be written. A member without the right is refused, and the cap holds.
 
 ### 7. One company can slow or exhaust the service for all (Medium)
@@ -170,14 +181,13 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 - **Planned fix:** re-check before each order.
 - **Test:** to be written. A demotion between two orders of the same message stops the second.
 
-### 9. Look-alike OAuth client (Medium)
+### 9. Look-alike OAuth client (Medium): fixed, with a leftover
 
 - **Attack:** an attacker registers a client called "Claude" and sends a sign-in link. The user approves, and the code goes to the attacker.
-- **Evidence:** `src/auth.ts` allows unauthenticated registration. `consentPage` in `src/pages.ts` shows the client's name, but not where the code will be sent.
-- **Today:** the page warns that the name is self-declared. Metadata documents are accepted only from `claude.ai` and `chatgpt.com`.
-- **Gap:** the spec says the redirect hostname must be shown clearly for metadata-document clients. It matters even more for registered ones.
-- **Planned fix:** show the redirect host and the scopes, with an extra warning for `localhost`.
-- **Test:** to be written. The page shows the real redirect host, and an unregistered redirect is refused.
+- **What was wrong:** the consent page showed the client's name, but not where the code would be sent.
+- **Fix:** `consentPage` in `src/pages.ts` now shows the address, the permissions asked for, and a warning when the address is a program on the user's own computer. The request is signed, so an edited page address is refused.
+- **Leftover:** anyone can still register a client, because some clients need it. The user must read the address.
+- **Test:** `test/scopes.test.ts` checks that the page has these parts. The real page is checked by hand after the deploy.
 
 ### 10. Someone registers a colleague's email first (Medium)
 
@@ -269,8 +279,8 @@ Background work can outlive the right that started it. Each handler must read th
 | Client metadata is fetched only from two hosts, with no redirects | `fetchClientMetadata` in `src/auth.ts` | `test/cimd-fetch.test.ts` |
 | Repeated sign-in attempts are slowed | Better Auth rate limit in D1 | `test/auth.test.ts` |
 | Webhooks are signed, challenged and never redirected | `src/webhook.ts` | `test/events.test.ts` |
+| Wrong audience, wrong issuer, expired or company-less tokens get 401 | `requireMcpAuth` and `resolveTenant` in `src/index.ts` | `test/scopes.test.ts` |
 
-**Not tested yet:** a token with the wrong audience, the wrong issuer or a past expiry. The library checks all three, and instruction 3 adds our own tests.
 
 ## 9. Accepted and leftover risks
 

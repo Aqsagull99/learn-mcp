@@ -14,6 +14,7 @@ import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
 
 export { PASSAGE_MODELS_SQL, PRODUCT_MODELS_SQL, SEARCH_PASSAGES_SQL, SEARCH_PRODUCT_WORDS_SQL, SEARCH_PRODUCTS_SQL } from "./search-sql";
 import { PASSAGE_MODELS_SQL, PRODUCT_MODELS_SQL, SEARCH_PASSAGES_SQL, SEARCH_PRODUCT_WORDS_SQL, SEARCH_PRODUCTS_SQL } from "./search-sql";
+import { NEEDS } from "./scopes";
 
 // add_policy_document's writes. Each names its company in $1; WITH CHECK refuses any other.
 
@@ -91,6 +92,7 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
   server.registerTool(
     "search_sales_policy",
     {
+      scopeChallenge: NEEDS.read,
       title: "Search the company's sales policies",
       description:
         "Search the signed-in user's company's own sales policies (discounts, returns, credit terms and any other policy " +
@@ -165,6 +167,7 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
   server.registerTool(
     "find_products",
     {
+      scopeChallenge: NEEDS.read,
       title: "Find products by what they are for",
       description:
         "Find products in the signed-in user's company catalog from a description of what the user needs, such as " +
@@ -247,6 +250,7 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
   server.registerTool(
     "add_policy_document",
     {
+      scopeChallenge: NEEDS.admin,
       title: "Add or replace a policy document",
       description:
         "Admins only. Add a sales policy document to the signed-in user's company, or replace the company's earlier " +

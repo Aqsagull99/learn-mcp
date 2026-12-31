@@ -6,6 +6,7 @@ import { CREATES } from "./order-tools";
 import { writeLimit } from "./rate-limit";
 import { envelopeOf, forTenant, type TenantContext } from "./tenant";
 import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
+import { NEEDS } from "./scopes";
 
 /** How many rejected rows the reply lists; the rest are counted (get_import_status has them all). */
 const REJECTED_SHOWN = 20;
@@ -51,6 +52,7 @@ export function registerImportTools(server: McpServer, ctx: TenantContext): void
   server.registerTool(
     "bulk_import_orders",
     {
+      scopeChallenge: NEEDS.admin,
       title: "Import orders from a CSV",
       description:
         "Admins only. Imports many past orders at once from CSV text, in the background. " +
@@ -288,6 +290,7 @@ export function registerImportStatusTool(server: McpServer, ctx: TenantContext):
   server.registerTool(
     "get_import_status",
     {
+      scopeChallenge: NEEDS.read,
       title: "Check an order import",
       description:
         "Shows the progress of one of your own order imports (started with bulk_import_orders): rows imported, rows failed with the reason for each, " +

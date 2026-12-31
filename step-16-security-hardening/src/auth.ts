@@ -3,6 +3,7 @@ import { mcp } from "@better-auth/mcp";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
+import { ALL_SCOPES } from "./scopes";
 
 export interface AuthSettings {
   /** The D1 binding. The migration script passes a local SQLite file instead. */
@@ -105,7 +106,10 @@ export function createAuth({ database, baseURL, secret }: AuthSettings) {
         resource: `${baseURL}/mcp`,
         loginPage: "/sign-in",
         consentPage: "/consent",
-        scopes: ["openid", "profile", "email", "offline_access"],
+        // What an app may be allowed to do (src/scopes.ts), beside the standard sign-in scopes.
+        scopes: ["openid", "profile", "email", "offline_access", ...ALL_SCOPES],
+        // A stolen access token works for at most this long.
+        accessTokenExpiresIn: 60 * 60,
         // A refresh token works once. The plugin's default allows reuse for 30 seconds.
         refreshTokenReuseInterval: 0,
         // Keep the default resourceSeedScope ("adapter"). "process" shares one

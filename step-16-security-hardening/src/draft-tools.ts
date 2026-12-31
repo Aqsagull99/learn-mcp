@@ -6,6 +6,7 @@ import { writeLimit } from "./rate-limit";
 import type { TenantContext } from "./tenant";
 import { READ_ONLY, safely, toolError } from "./tool-helpers";
 import { type Draft, ownerOf, userStateFor } from "./user-state";
+import { NEEDS } from "./scopes";
 
 /*
  * The draft order: an order the user builds over several messages ("add 10
@@ -63,6 +64,7 @@ export function registerDraftTools(server: McpServer, ctx: TenantContext): void 
   server.registerTool(
     "add_to_draft",
     {
+      scopeChallenge: NEEDS.write,
       title: "Add to the draft order",
       description:
         "Add products to the signed-in user's draft order, and set or change its customer. Use it when the user builds " +
@@ -86,6 +88,7 @@ export function registerDraftTools(server: McpServer, ctx: TenantContext): void 
   server.registerTool(
     "view_draft",
     {
+      scopeChallenge: NEEDS.read,
       title: "Show the draft order",
       description:
         "Show the signed-in user's draft order: its customer and the products with quantities, as built with " +
@@ -104,6 +107,7 @@ export function registerDraftTools(server: McpServer, ctx: TenantContext): void 
   server.registerTool(
     "clear_draft",
     {
+      scopeChallenge: NEEDS.write,
       title: "Delete the draft order",
       description:
         "Delete the signed-in user's draft order: its customer and every product. Use it only when the user asks to " +
@@ -126,6 +130,7 @@ export function registerDraftTools(server: McpServer, ctx: TenantContext): void 
   server.registerTool(
     "submit_draft",
     {
+      scopeChallenge: NEEDS.write,
       title: "Record the draft order",
       description:
         "Record the signed-in user's draft order as a real order: the draft's customer and products, at today's list " +

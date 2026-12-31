@@ -5,6 +5,8 @@ import { env, exports } from "cloudflare:workers";
 export const ORIGIN = "http://localhost:8787";
 const REDIRECT_URI = "https://client.example/callback";
 const PROTOCOL_VERSION = "2026-07-28";
+/** What a client asks for when it wants everything. */
+export const FULL_SCOPE = "openid profile email offline_access stockroom:read stockroom:write stockroom:admin stockroom:webhooks";
 let nextIp = 1;
 
 /** A different address per call, so the sign-in rate limit doesn't interfere. */
@@ -57,7 +59,7 @@ export async function companyOf(userId: string): Promise<string> {
  * The whole connection flow: register a client, authorize with PKCE, give
  * consent and exchange the code for an access token for /mcp.
  */
-export async function connect(cookie: string): Promise<string> {
+export async function connect(cookie: string, scope = FULL_SCOPE): Promise<string> {
   const { data: client } = await postJson("/api/auth/oauth2/register", {
     client_name: "Test client",
     redirect_uris: [REDIRECT_URI],
@@ -73,7 +75,7 @@ export async function connect(cookie: string): Promise<string> {
     response_type: "code",
     client_id: client.client_id,
     redirect_uri: REDIRECT_URI,
-    scope: "openid profile email offline_access",
+    scope,
     state: "test-state",
     code_challenge: challenge,
     code_challenge_method: "S256",

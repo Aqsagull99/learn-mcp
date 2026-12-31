@@ -28,6 +28,7 @@ import {
 import { forTenant, type TenantContext } from "./tenant";
 import { safely } from "./tool-helpers";
 import { widgetUri } from "./widgets";
+import { NEEDS, withScope } from "./scopes";
 
 /**
  * The sales report as an MCP task (step 14): the Tasks extension
@@ -210,7 +211,7 @@ export function registerReportTasks(server: McpServer, ctx: TenantContext): void
   server.server.registerCapabilities({ extensions: { [TASKS_EXTENSION]: {} } });
 
   registerAppTool(
-    server,
+    withScope(server, NEEDS.write),
     "generate_sales_report",
     {
       // MCP Apps: the same TaskStatus widget as start_sales_report and get_report_status.

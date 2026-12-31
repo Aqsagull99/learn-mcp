@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { TenantContext } from "./tenant";
+import { NEEDS } from "./scopes";
 
 const memberSchema = z.object({
   name: z.string(),
@@ -14,6 +15,7 @@ export function registerAccountTools(server: McpServer, ctx: TenantContext, db: 
   server.registerTool(
     "who_am_i",
     {
+      scopeChallenge: NEEDS.read,
       title: "Show who I am signed in as",
       description:
         "Show the Stockroom user ID, company ID and role (admin or member) this connection is signed in as. " +
@@ -33,6 +35,7 @@ export function registerAccountTools(server: McpServer, ctx: TenantContext, db: 
   server.registerTool(
     "list_company_members",
     {
+      scopeChallenge: NEEDS.admin,
       title: "List my company's members (admins only)",
       description:
         "List the people in the signed-in user's company, with their name, email and role. " +
