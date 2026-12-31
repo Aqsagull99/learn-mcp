@@ -239,6 +239,9 @@ const PENDING_SQL = `
   order by event_outbox.event_seq
   limit $2`;
 
+/** Everything the sweep may run in a company's database. */
+export const SWEEP_QUERIES = [PENDING_SQL, MARK_PUBLISHED_SQL];
+
 /**
  * The scheduled sweep: finds events whose post-commit queue send failed and
  * sends them again. It walks every company from D1 and opens that company's own
@@ -247,7 +250,7 @@ const PENDING_SQL = `
 export async function sweepOutbox(db: D1Database): Promise<void> {
   const { results } = await db.prepare(`select "id" as id from "organization"`).all<{ id: string }>();
   for (const organization of results) {
-    const ctx = await resolveServiceTenant(db, organization.id, `sweep_${crypto.randomUUID()}`);
+    const ctx = await resolveServiceTenant(db, organization.id, `sweep_${crypto.randomUUID()}`, SWEEP_QUERIES);
     let pending: OutboxEvent[] = [];
     try {
       pending = await forTenant(

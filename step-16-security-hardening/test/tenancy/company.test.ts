@@ -232,6 +232,36 @@ describe("invite_member and accepting an invitation", () => {
     expect((await accept(hina.cookie, id)).status).toBe(404);
   });
 
+  it("refuses an invitation whose sender was removed or demoted since, and removing them cancels it", async () => {
+    const boss = await signUp("inv-boss");
+    const company = await companyOf(boss.userId);
+    const verified = async (name: string) => {
+      const person = await signUp(name);
+      await env.DB.prepare('update "user" set "emailVerified" = 1 where "id" = ?').bind(person.userId).run();
+      return person;
+    };
+    const setRole = (userId: string, role: string) =>
+      env.DB.prepare('update "member" set "role" = ? where "userId" = ? and "organizationId" = ?').bind(role, userId, company).run();
+    const sender = await signUp("inv-sender");
+    await env.DB.prepare(`update "member" set "organizationId" = ?, "role" = 'admin' where "userId" = ?`).bind(company, sender.userId).run();
+    const senderToken = await connect(sender.cookie);
+    const invite = async (person: { userId: string }) =>
+      invitationIdFrom((await callTool(senderToken, "invite_member", { email: await emailOf(person.userId), role: "admin" })).structuredContent.acceptUrl);
+    const [first, second] = [await verified("inv-first"), await verified("inv-second")];
+    const [firstId, secondId] = [await invite(first), await invite(second)];
+
+    await setRole(sender.userId, "member");
+    expect((await accept(first.cookie, firstId)).status).toBe(404);
+    // The same link works while its sender is an admin, so the refusal was about the sender.
+    await setRole(sender.userId, "admin");
+    expect((await accept(first.cookie, firstId)).status).toBe(200);
+
+    const removed = await callTool(await connect(boss.cookie), "remove_member", { email: await emailOf(sender.userId) });
+    expect(removed.isError, removed.content[0].text).toBeFalsy();
+    expect(await env.DB.prepare('select "status" from "invitation" where "id" = ?').bind(secondId).first("status")).toBe("canceled");
+    expect((await accept(second.cookie, secondId)).status).toBe(404);
+  });
+
   it("serves the accept page with the same strict headers as the sign-in pages", async () => {
     const response = await exports.default.fetch(`${ORIGIN}/accept-invitation?id=x`);
     expect(response.status).toBe(200);

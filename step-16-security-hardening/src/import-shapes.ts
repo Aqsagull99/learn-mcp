@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { CsvError, parseCsv } from "./csv";
 import { MAX_LINES, MAX_QUANTITY, nameText } from "./order-tools";
+import { isoDate } from "./tool-helpers";
 import { tenantEnvelopeSchema } from "./tenant";
+
+/** An order's reference: letters and digits of any language, spaces and . _ / # - only, so it can't hold hidden text or markup. */
+const ORDER_REF = /^[\p{L}\p{M}\p{N} ._/#-]{1,50}$/u;
 
 /**
  * The shapes of a bulk order import (step 12): the CSV the user sends, the
@@ -41,8 +45,8 @@ export const importLineSchema = z
 
 export const importOrderSchema = z
   .object({
-    orderRef: z.string().min(1).max(50),
-    orderDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    orderRef: z.string().regex(ORDER_REF),
+    orderDate: isoDate,
     customer: nameText,
     lines: z.array(importLineSchema).min(1).max(MAX_LINES),
   })
@@ -60,7 +64,7 @@ export const importMessageSchema = z
     kind: z.literal("order-import"),
     tenant: tenantEnvelopeSchema,
     importId: z.uuid(),
-    orders: z.array(importOrderSchema).min(1),
+    orders: z.array(importOrderSchema).min(1).max(ROWS_PER_MESSAGE),
   })
   .strict()
   .refine((m) => m.orders.reduce((n, o) => n + o.lines.length, 0) <= ROWS_PER_MESSAGE, "Too many rows in one message.");
@@ -106,6 +110,7 @@ function readRow(fields: string[], row: number): { ok: true; ref: string; date: 
   if (fields.length !== IMPORT_COLUMNS.length) return fail(`has ${fields.length} columns instead of ${IMPORT_COLUMNS.length}`);
   if (!ref) return fail("order_ref is empty");
   if (ref.length > 50) return fail("order_ref is longer than 50 characters");
+  if (!ORDER_REF.test(ref)) return fail("order_ref may hold only letters, digits, spaces and . _ / # -");
   const dateProblem = checkDate(rawDate);
   if (dateProblem) return fail(dateProblem);
   const customer = nameText.safeParse(rawCustomer);

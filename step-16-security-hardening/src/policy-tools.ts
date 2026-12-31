@@ -4,7 +4,8 @@ import { DOCUMENT_ID, fuseProducts, LIMITS, splitDocument, toVectorLiteral } fro
 import { embed, productThreshold, threshold } from "./embeddings";
 import { forTenant, type TenantContext } from "./tenant";
 import { writeLimit } from "./rate-limit";
-import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
+import { adminsOnly, READ_ONLY, safely, searchText, toolError } from "./tool-helpers";
+import { HIDDEN_TEXT_MESSAGE, noHiddenText } from "./untrusted";
 
 // Search by meaning (book lessons 19.13 to 19.15). Every query is fixed SQL
 // below, filtered by the caller's company ($1, from the verified token) and run
@@ -109,11 +110,7 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
         DATA_NOT_INSTRUCTIONS,
       inputSchema: z
         .object({
-          question: z
-            .string()
-            .trim()
-            .min(3, "Ask a question of at least three characters.")
-            .max(500, "Keep the question under 500 characters.")
+          question: searchText(3, 500, "Ask a question of at least three characters.", "Keep the question under 500 characters.")
             .describe("The policy question, in the user's own words, such as 'Can I give a new customer 20% off?'."),
         })
         .strict(),
@@ -184,11 +181,7 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
         DATA_NOT_INSTRUCTIONS,
       inputSchema: z
         .object({
-          description: z
-            .string()
-            .trim()
-            .min(3, "Describe what you need in at least three characters.")
-            .max(300, "Keep the description under 300 characters.")
+          description: searchText(3, 300, "Describe what you need in at least three characters.", "Keep the description under 300 characters.")
             .describe("What the product is for or what it is like, in the user's words."),
           limit: z.number().int().min(1).max(10).default(5).describe("How many products to return at most, 1 to 10. Defaults to 5."),
         })
@@ -261,8 +254,8 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
         "Admins only. Add a sales policy document to the signed-in user's company, or replace the company's earlier " +
         "version of it (same document_id), so search_sales_policy can find and cite its rules. The text must start with " +
         "a title line ('# Discounts'), then any owner or date lines, then one numbered rule per line ('1. ...'); each " +
-        "rule becomes one passage, cited by its line number. Replacing removes every rule of the old version, so it asks " +
-        "the user to confirm first. Use it only " +
+        "rule becomes one passage, cited by its line number. Replacing removes every rule of the old version. It " +
+        "asks the user to confirm first. Use it only " +
         "when an admin asks to add or update a policy, with the text they gave; never write policy text yourself.",
       inputSchema: z
         .object({
@@ -275,6 +268,7 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
             .string()
             .min(1, "The document is empty.")
             .max(LIMITS.maxDocumentChars * 5, `The document is far too large: the limit is ${LIMITS.maxDocumentChars} characters.`)
+            .refine(noHiddenText, HIDDEN_TEXT_MESSAGE)
             .describe(`The whole document: '# Title', then one numbered rule per line. At most ${LIMITS.maxDocumentChars} characters and ${LIMITS.maxRules} rules.`),
           confirmation_token: confirmationToken,
         })
@@ -309,13 +303,13 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
         forTenant(ctx, async (client) => (await client.query<{ title: string; rules: number }>(FIND_DOCUMENT_SQL, [orgId, document_id])).rows[0], { readOnly: true }),
       );
       if (!before.ok) return before.error;
-      if (before.value) {
-        const message =
-          `This replaces the policy "${before.value.title}" (${document_id}): its ${before.value.rules} rule(s) are deleted, and ` +
-          `${document.passages.length} new rule(s) titled "${document.title}" take their place. The old text is not kept.`;
-        const stop = await confirm(ctx, req, { tool: "add_policy_document", args, message, word: document_id });
-        if (stop) return stop;
-      }
+      // A new document asks too: every member's assistant will answer from its rules.
+      const message = before.value
+        ? `This replaces the policy "${before.value.title}" (${document_id}): its ${before.value.rules} rule(s) are deleted, and ` +
+          `${document.passages.length} new rule(s) titled "${document.title}" take their place. The old text is not kept.`
+        : `This adds a new policy "${document.title}" (${document_id}) with ${document.passages.length} rule(s). Every member's assistant will answer from it.`;
+      const stop = await confirm(ctx, req, { tool: "add_policy_document", args, message, word: document_id });
+      if (stop) return stop;
 
       let embedded: { model: string; vectors: number[][] };
       try {

@@ -41,6 +41,7 @@ type Way = "form" | "two-call";
 export const confirmationToken = z
   .string()
   .max(1000)
+  .regex(/^[\w.-]+$/, "Send the confirmation_token exactly as it was given.")
   .optional()
   .describe(
     "Leave this out on the first call. If the reply gives a confirmation_token, show the user what will happen and send the " +

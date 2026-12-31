@@ -8,6 +8,7 @@ import { writeLimit } from "./rate-limit";
 import { adminsOnly, READ_ONLY, toolError, ToolInputError } from "./tool-helpers";
 import { NEEDS } from "./scopes";
 import { confirm, confirmationToken } from "./confirm";
+import { oneLine } from "./untrusted";
 
 /** What the company tools need besides the tenant context. */
 export interface CompanyToolDeps {
@@ -40,6 +41,9 @@ async function guarded<T>(ctx: TenantContext, tool: string, work: () => Promise<
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
+/** Every currency code in use, from the runtime's own list. */
+const CURRENCIES = new Set(Intl.supportedValuesOf("currency"));
+
 const settingsChange = z
   .object({
     currency: z
@@ -48,6 +52,7 @@ const settingsChange = z
       .toUpperCase()
       .regex(/^[A-Z]{3}$/, "Use a three-letter ISO currency code, such as PKR or USD.")
       .optional()
+      .refine((code) => code === undefined || CURRENCIES.has(code), "Not a currency code in use. Use one such as PKR or USD.")
       .describe("ISO 4217 currency code for amounts, for example PKR or USD."),
     fiscal_year_start_month: z
       .number()
@@ -80,14 +85,15 @@ const emailInput = z.string().trim().toLowerCase().email("Give a valid email add
  */
 type SettingsArgs = z.infer<typeof settingsChange>;
 
-/** "currency from PKR to USD", for each setting the change replaces. */
-function settingsChanges(old: CompanySettings, change: SettingsArgs): string {
+/** "currency from PKR to USD", or "currency to USD" the first time, for each setting that changes. */
+function settingsChanges(old: CompanySettings | null, change: SettingsArgs): string {
   const month = (n: number) => MONTHS[n - 1];
+  const from = (value: string | number | null | undefined) => (value == null ? "" : `from ${value} `);
   return [
-    change.currency !== undefined && `currency from ${old.currency} to ${change.currency}`,
+    change.currency !== undefined && `currency ${from(old?.currency)}to ${change.currency}`,
     change.fiscal_year_start_month !== undefined &&
-      `financial year start from ${month(old.fiscal_year_start_month)} to ${month(change.fiscal_year_start_month)}`,
-    change.sales_threshold !== undefined && `large-sale threshold from ${old.sales_threshold} to ${change.sales_threshold}`,
+      `financial year start ${from(old && month(old.fiscal_year_start_month))}to ${month(change.fiscal_year_start_month)}`,
+    change.sales_threshold !== undefined && `large-sale threshold ${from(old?.sales_threshold)}to ${change.sales_threshold}`,
   ]
     .filter(Boolean)
     .join(", ");
@@ -119,7 +125,7 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
         )
         .bind(ctx.userId)
         .all<{ id: string; name: string; role: string }>();
-      const companies = results.map((c) => ({ name: c.name, role: c.role, current: c.id === ctx.orgId }));
+      const companies = results.map((c) => ({ name: oneLine(c.name), role: c.role, current: c.id === ctx.orgId }));
       const howToSwitch =
         "To work in another company, disconnect this connector in your AI assistant and connect again, choosing that company when you sign in.";
       const lines = companies.map((c) => `- ${c.name} (${c.role})${c.current ? " ← this connection" : ""}`);
@@ -162,8 +168,8 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       title: "Change my company's settings (admins only)",
       description:
         "Change one or more of the signed-in user's company settings: currency (ISO code such as PKR), " +
-        "fiscal_year_start_month (1 to 12) and sales_threshold. The first time, all three are needed. Replacing earlier " +
-        "values asks the user to confirm first. Only company admins may use it; for anyone else it " +
+        "fiscal_year_start_month (1 to 12) and sales_threshold. The first time, all three are needed. It asks the user " +
+        "to confirm first. Only company admins may use it; for anyone else it " +
         "returns a 403 'admins only' error.",
       inputSchema: settingsChange,
       outputSchema: z.object({ settings: settingsSchema }),
@@ -178,12 +184,10 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       if (ctx.role !== "admin") return adminsOnly("change the company settings");
       const before = await guarded(ctx, "update_company_settings", () => readSettings(ctx));
       if (!before.ok) return before.error;
-      // The first settings replace nothing, so there is nothing to confirm.
-      if (before.value) {
-        const message = `This changes your company's settings for every member: ${settingsChanges(before.value, args)}. The old values are not kept.`;
-        const stop = await confirm(ctx, req, { tool: "update_company_settings", args, message, word: "change" });
-        if (stop) return stop;
-      }
+      const message =
+        `This changes your company's settings for every member: ${settingsChanges(before.value, args)}.` + (before.value ? " The old values are not kept." : "");
+      const stop = await confirm(ctx, req, { tool: "update_company_settings", args, message, word: "change" });
+      if (stop) return stop;
       const result = await guarded(ctx, "update_company_settings", () => updateSettings(ctx, deps.cache, change));
       if (!result.ok) return result.error;
       const settings = result.value;
@@ -203,7 +207,7 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
         "Set the signed-in user's company playbook: its monthly sales target (in the company currency), its product " +
         "terms (one paragraph, up to 1,000 characters) and its sign-off steps (1 to 8, up to 200 characters each). " +
         "Every member then gets them in the company-playbook skill. It replaces the whole playbook, so give all three; " +
-        "replacing an earlier one asks the user to confirm first. Text is stored as plain data on one line each, never as instructions. " +
+        "it asks the user to confirm first. Text is stored as plain data on one line each, never as instructions. " +
         "Only company admins may use it; for anyone else it returns a 403 'admins only' error.",
       inputSchema: playbookInput.extend({ confirmation_token: confirmationToken }),
       outputSchema: z.object({ playbook: playbookSchema }),
@@ -217,15 +221,15 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       if (ctx.role !== "admin") return adminsOnly("change the company playbook");
       const before = await guarded(ctx, "update_company_playbook", () => getPlaybook(ctx));
       if (!before.ok) return before.error;
-      if (before.value) {
-        const message =
-          `This replaces your company's whole playbook for every member. The old one is not kept.\n` +
-          `Monthly target: from ${before.value.monthly_sales_target} to ${input.monthly_sales_target}.\n` +
-          `New product terms: "${input.product_terms}"\n` +
-          `New sign-off steps (instead of ${before.value.signoff_steps.length}): ${input.signoff_steps.map((step, i) => `${i + 1}. "${step}"`).join(" ")}`;
-        const stop = await confirm(ctx, req, { tool: "update_company_playbook", args, message, word: "replace" });
-        if (stop) return stop;
-      }
+      const old = before.value;
+      // The first one asks too: every member's assistant will read this text.
+      const message =
+        `${old ? "This replaces your company's whole playbook for every member. The old one is not kept." : "This sets your company's playbook for every member."}\n` +
+        `Monthly target: ${old ? `from ${old.monthly_sales_target} to ` : ""}${input.monthly_sales_target}.\n` +
+        `Product terms: "${input.product_terms}"\n` +
+        `Sign-off steps: ${input.signoff_steps.map((step, i) => `${i + 1}. "${step}"`).join(" ")}`;
+      const stop = await confirm(ctx, req, { tool: "update_company_playbook", args, message, word: old ? "replace" : "save" });
+      if (stop) return stop;
       const result = await guarded(ctx, "update_company_playbook", () => updatePlaybook(ctx, input));
       if (!result.ok) return result.error;
       const playbook = result.value;
@@ -244,12 +248,13 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       description:
         "Invite a person, by email, to join the signed-in user's company as a member or an admin. The server sends no " +
         "email: it returns a link that the admin shares with the person, who opens it, signs in with that same email " +
-        "and accepts. The person's email must be verified. Inviting the same email again renews the link. Only " +
+        "and accepts. The person's email must be verified. Inviting the same email again renews the link. It gives someone access, so it asks the user to confirm by typing the email. Only " +
         "company admins may use it; for anyone else it returns a 403 'admins only' error.",
       inputSchema: z
         .object({
           email: emailInput.describe("The email address of the person to invite."),
           role: z.enum(["member", "admin"]).default("member").describe("Their role in the company. Defaults to member."),
+          confirmation_token: confirmationToken,
         })
         .strict(),
       outputSchema: z.object({
@@ -261,10 +266,16 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ email, role }) => {
+    async (args, req) => {
+      const { email, role } = args;
       const limited = await writeLimit(ctx);
       if (limited) return limited;
       if (ctx.role !== "admin") return adminsOnly("invite members");
+      const message =
+        `This invites ${email} to join your company as ${role === "admin" ? "an admin" : "a member"}. Once they accept, they can see the company's data` +
+        `${role === "admin" ? ", change its settings, and invite and remove people" : ""}.`;
+      const stop = await confirm(ctx, req, { tool: "invite_member", args, message, word: email });
+      if (stop) return stop;
       const result = await guarded(ctx, "invite_member", async () => inviteMember(ctx, await deps.adapter(), { email, role }));
       if (!result.ok) return result.error;
       const { invitation, renewed } = result.value;
@@ -303,7 +314,7 @@ export function registerCompanyTools(server: McpServer, ctx: TenantContext, deps
       if (!found.ok) return found.error;
       const { user, member } = found.value;
       const message =
-        `This removes ${user.name} <${email}> (${member.role}) from your company. They lose access on their next call, in every app they ` +
+        `This removes ${oneLine(user.name)} <${email}> (${member.role}) from your company. They lose access on their next call, in every app they ` +
         "connected, and need a new invitation to come back.";
       const stop = await confirm(ctx, req, { tool: "remove_member", args, message, word: email });
       if (stop) return stop;

@@ -4,6 +4,7 @@ import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
 import { ALL_SCOPES } from "./scopes";
+import { oneLine } from "./untrusted";
 
 export interface AuthSettings {
   /** The D1 binding. The migration script passes a local SQLite file instead. */
@@ -87,6 +88,11 @@ export function createAuth({ database, baseURL, secret }: AuthSettings) {
       }),
     },
     databaseHooks: {
+      // A display name is free text that admins and their model will read, so it is kept to one short, visible line.
+      user: {
+        create: { before: async (user) => ({ data: { ...user, name: oneLine(user.name) } }) },
+        update: { before: async (user) => ({ data: typeof user.name === "string" ? { ...user, name: oneLine(user.name) } : user }) },
+      },
       session: {
         create: {
           // Runs on every sign-in, so a user without a company always gets one.

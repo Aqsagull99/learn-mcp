@@ -54,8 +54,8 @@ export const SUMMARY_LABEL_COLUMN = { month: "month", product: "product", custom
 
 export const orderFormOutput = z.object({
   customers: z
-    .array(z.object({ name: z.string(), email: z.string(), city: z.string() }))
-    .describe("The company's customers, by name. create_order accepts the email when two share a name."),
+    .array(z.object({ name: z.string(), email: z.string().nullable(), city: z.string() }))
+    .describe("The company's customers, by name. email is null unless the name alone isn't enough; then give create_order the email."),
   products: z.array(z.object({ name: z.string(), category: z.string(), list_price: z.number() })).describe("The company's products, by name, with today's list price."),
   moreCustomers: z.boolean().describe("True when the company has more customers than the form lists."),
   moreProducts: z.boolean().describe("True when the company has more products than the form lists."),

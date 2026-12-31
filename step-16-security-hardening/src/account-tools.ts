@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { TenantContext } from "./tenant";
 import { NEEDS } from "./scopes";
+import { oneLine } from "./untrusted";
 
 const memberSchema = z.object({
   name: z.string(),
@@ -67,7 +68,7 @@ export function registerAccountTools(server: McpServer, ctx: TenantContext, db: 
         )
         .bind(ctx.orgId)
         .all<{ name: string; email: string; role: string; joinedAt: string | number }>();
-      const members = results.map((row) => ({ ...row, joinedAt: new Date(row.joinedAt).toISOString() }));
+      const members = results.map((row) => ({ ...row, name: oneLine(row.name), joinedAt: new Date(row.joinedAt).toISOString() }));
 
       return {
         content: [

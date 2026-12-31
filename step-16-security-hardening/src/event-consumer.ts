@@ -120,6 +120,11 @@ async function currentMembers(db: D1Database, orgId: string): Promise<string[]> 
   return results.map((row) => row.userId);
 }
 
+/** Whether one person is in the company at this moment. */
+async function isMemberNow(db: D1Database, orgId: string, userId: string): Promise<boolean> {
+  return (await db.prepare(`select 1 as here from "member" where "organizationId" = ? and "userId" = ?`).bind(orgId, userId).first()) !== null;
+}
+
 /** Reads the outbox event and files it in every matching subscriber's UserState, in this company only. */
 async function dispatchEvent(db: D1Database, ctx: TenantContext, event: OutboxEvent): Promise<{ delivered: number; retry: boolean }> {
   const now = Date.now();
@@ -132,6 +137,9 @@ async function dispatchEvent(db: D1Database, ctx: TenantContext, event: OutboxEv
     for (const subscription of subscriptions) {
       // A subscription starts at a stream position; older events belong before it.
       if (BigInt(event.eventSeq) <= BigInt(subscription.startCursor)) continue;
+      // Authority at run time: each send can take seconds, so the list of members read above may
+      // already be old. Someone removed meanwhile gets nothing more.
+      if (!(await isMemberNow(db, ctx.orgId, memberId))) break;
       const start = await stub.beginDelivery(owner, subscription.id, event.eventId);
       if (start.state !== "pending") continue;
       const outcome = await deliverWebhook(event, subscription, start.webhookId);

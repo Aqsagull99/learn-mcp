@@ -27,6 +27,7 @@ import {
 } from "./report-tools";
 import { forTenant, type TenantContext } from "./tenant";
 import { safely } from "./tool-helpers";
+import { markResult } from "./untrusted";
 import { widgetUri } from "./widgets";
 import { NEEDS, withScope } from "./scopes";
 
@@ -272,7 +273,8 @@ export function registerReportTasks(server: McpServer, ctx: TenantContext): void
     const row = await visibleRow(ctx, taskId);
     // The run is looked up only now, after the row proved the task is the caller's.
     const { status, problem, result } = await reportResult(row, ctx);
-    return taskFromReport(row, status, problem, result);
+    // The report's product and customer names are stored text, as in get_report_status.
+    return taskFromReport(row, status, problem, markResult(result));
   });
 
   server.server.setRequestHandler("tasks/update", { params: updateTaskParams }, async ({ taskId }, req) => {

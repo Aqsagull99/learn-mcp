@@ -140,8 +140,29 @@ export function forTenant<T>(
   work: (client: Client) => Promise<T>,
   options: { readOnly?: boolean } = {},
 ): Promise<T> {
-  return inTenantTransaction(ctx.orgId, databaseFor(ctx), work, options);
+  if (!ctx.userId.startsWith(SERVICE_PREFIX)) return inTenantTransaction(ctx.orgId, databaseFor(ctx), work, options);
+
+  // A service may run only the queries it was made for. One made any other way has none, so it can do nothing.
+  const allowed = serviceQueries.get(ctx) ?? new Set<string>();
+  return inTenantTransaction(
+    ctx.orgId,
+    databaseFor(ctx),
+    (client) => {
+      const query = (sql: unknown, values?: unknown[]) => {
+        if (typeof sql !== "string" || !allowed.has(sql)) throw new Error(`${ctx.userId} may not run this query.`);
+        return client.query(sql, values);
+      };
+      // Only query() is offered. The cast is for TypeScript: the work is written for a whole client.
+      return work({ query } as unknown as Client);
+    },
+    options,
+  );
 }
+
+/** Scheduled work with no person behind it signs in as "service:<name>". A person's id never has a colon. */
+const SERVICE_PREFIX = "service:";
+/** The exact queries each service context may run. */
+const serviceQueries = new WeakMap<TenantContext, ReadonlySet<string>>();
 
 /**
  * The transaction itself, for a known company and connection. Only forTenant()
@@ -284,17 +305,20 @@ export async function resolveBackgroundTenant(db: D1Database, envelope: TenantEn
 
 /**
  * A context for scheduled work that has no person behind it (the event outbox
- * sweep). It still opens only that company's database, with row-level security
+ * sweep), under its own identity and with the least scope it needs: forTenant()
+ * runs only the queries listed here for it, so it can't read or write orders,
+ * though its database role could. It still opens only that company's database, with row-level security
  * set to that company; its service userId is never used as the author of an
  * event (the outbox row keeps the original user's envelope).
  */
-export async function resolveServiceTenant(db: D1Database, orgId: string, requestId: string): Promise<TenantContext> {
+export async function resolveServiceTenant(db: D1Database, orgId: string, requestId: string, queries: readonly string[]): Promise<TenantContext> {
   const row = await db
     .prepare(`select "tier" as tier, "database_binding" as binding from "tenants" where "org_id" = ?`)
     .bind(orgId)
     .first<{ tier: string | null; binding: string | null }>();
   const tier: Tier = row?.tier === "enterprise" ? "enterprise" : "shared";
-  const ctx: TenantContext = Object.freeze({ orgId, userId: "service:events", role: "member", tier, requestId });
+  const ctx: TenantContext = Object.freeze({ orgId, userId: `${SERVICE_PREFIX}events`, role: "member", tier, requestId });
+  serviceQueries.set(ctx, new Set(queries));
   if (tier === "enterprise") dedicatedBinding.set(ctx, row?.binding ?? "");
   return ctx;
 }

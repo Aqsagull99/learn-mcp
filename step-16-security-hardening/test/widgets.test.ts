@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // The widget build reaches the client: every built widget is listed and read
 // through /mcp as an MCP Apps UI resource, self-contained, and with no
 // company data in it (the HTML is the same for everyone; data comes only in
@@ -27,6 +28,16 @@ async function rpc(method: string, params: Record<string, unknown>, name?: strin
   // `any` because resources/list and resources/read return different shapes.
   return JSON.parse(text).result as any;
 }
+
+describe("stored text in widgets", () => {
+  it("is only ever drawn by React, which escapes it: no widget writes raw HTML or builds a link", () => {
+    const sources = import.meta.glob<string>("../widgets/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true });
+    expect(Object.keys(sources).length).toBeGreaterThan(5);
+    for (const [file, source] of Object.entries(sources)) {
+      expect(source, file).not.toMatch(/dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|document\.write|srcDoc|href=|openLink/);
+    }
+  });
+});
 
 describe("widgets as ui:// resources", () => {
   const names = Object.keys(WIDGET_HTML) as (keyof typeof WIDGET_HTML)[];
@@ -147,7 +158,7 @@ describe("OrderForm: open_order_form, then create_order called back through the 
     expect(result.isError).toBeFalsy();
     const form = result.structuredContent as OrderFormData;
     expect(form.customers.map((c) => c.name)).toEqual(["Shop A", "Shop B"]);
-    expect(form.customers[0]).toEqual({ name: "Shop A", email: "a@shop.example", city: expect.any(String) });
+    expect(form.customers[0]).toEqual({ name: "Shop A", email: null, city: expect.any(String) });
     expect(form.products.map((p) => [p.name, p.list_price])).toEqual([
       ["Black Tea", 500],
       ["Cake", 300],
@@ -155,13 +166,13 @@ describe("OrderForm: open_order_form, then create_order called back through the 
       ["Green Tea", 700],
     ]);
     expect(form.moreCustomers).toBe(false);
-    // The text the model sees names customers but no emails.
+    // Neither the text nor the data holds an email: every name here is enough on its own.
     expect(result.content[0].text).toContain("Shop A");
-    expect(result.content[0].text).not.toContain("@shop.example");
+    expect(JSON.stringify(result)).not.toContain("@shop.example");
   });
 
   it("records the order the widget sends: the same tools/call the host makes for app.callServerTool", async () => {
-    // Exactly the arguments OrderForm builds: the customer by email, one line per product.
+    // Exactly the arguments OrderForm builds when a name isn't enough: the customer by email, one line per product.
     const args: CreateOrderArgs = { customer: "a@shop.example", items: [{ product: "Green Tea", quantity: 2 }, { product: "Crisps", quantity: 3 }] };
     const result = await callTool(formToken, "create_order", args);
     expect(result.isError).toBeFalsy();
@@ -178,7 +189,7 @@ describe("OrderForm: open_order_form, then create_order called back through the 
     expect(result.content[0].text).toMatch(/^No customer called/);
     // And its own form shows none of the first company's customers.
     const form = (await callTool(strangerToken, "open_order_form")).structuredContent as OrderFormData;
-    expect(form.customers.map((c) => c.email)).not.toContain("a@shop.example");
+    expect(form.customers).toEqual([]);
   });
 });
 

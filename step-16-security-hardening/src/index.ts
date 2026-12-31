@@ -22,6 +22,7 @@ import { registerSalesTools } from "./sales-tools";
 import { ALL_SCOPES, requireMethodScopes, SCOPES, withoutCredentials } from "./scopes";
 import { registerSkills } from "./skills";
 import { resolveTenant, type TenantContext, TenantError } from "./tenant";
+import { markStoredText } from "./untrusted";
 import { registerWidgets } from "./widgets";
 
 // The Durable Object class must be exported from the Worker's entry module.
@@ -42,6 +43,8 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   if (!ctx) throw new Error("No tenant context for this request.");
 
   const server = new McpServer({ name: "learn-mcp-step-16", version: "0.1.0" });
+  // First, so it covers every tool below: results that carry stored text say it is data (step 16).
+  markStoredText(server);
   // D1 answers who you are; Neon answers questions about the company's sales.
   registerAccountTools(server, ctx, env.DB);
   // The tenant module picks the company's database; tools never see a connection string.
@@ -76,7 +79,7 @@ function createServer({ authInfo }: { authInfo?: { extra?: Record<string, unknow
   return server;
 }
 
-const acceptBody = z.object({ invitationId: z.string().min(1).max(100) }).strict();
+const acceptBody = z.object({ invitationId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/) }).strict();
 
 /**
  * POST /accept-invitation: the invitee accepts, from the signed-in page. It

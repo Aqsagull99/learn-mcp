@@ -40,3 +40,10 @@ Nothing that the Worker uses is shared with step 15, so step 15 stays live while
    - **Known limit:** without forms the model holds the token, so a fooled model could send it back without asking.
    - **Checks:** `npm run typecheck` passes, and all 465 tests in 35 files pass, run in parts because two halves at once ran this 8 GB laptop out of memory. That run found one mistake, a new query missing from `test/query-check.test.ts`, now fixed and rerun. With the company, user and used-once checks removed on purpose, 5 of the refusal tests failed, as they should.
    - **Not checked yet:** the form and the Confirm order button in a real chat app, until the deploy.
+
+5. **Validation, authority at run time and untrusted text (2026-12-31).** Risks 2, 4, 8, 10, 11, 14 and 15 in `SECURITY.md`.
+   - **Validation:** dates must exist (2026-02-30 used to pass) and lie in 2000 to 2100, currencies must be in use, and invisible characters are refused. A webhook must be a host name, never an IP address.
+   - **Authority:** the import re-checks the person before each order, webhook delivery before each send, and an invitation's sender when it is accepted. The report Workflow already re-checked before each step that matters, so it didn't change. The cron sweep has its own identity and may run only two queries.
+   - **Untrusted text:** `src/untrusted.ts` marks results that carry stored text as data. `invite_member`, first-time settings, a first playbook and a new policy now ask for confirmation too, because an injected instruction could have used them.
+   - **Proof:** `test/untrusted.test.ts` plays a model that obeys every injected instruction with an admin's token, and nothing is written.
+   - **Checks:** `npm run typecheck` passes, and all 485 tests in 36 files pass, run in parts. With four of the new checks removed on purpose, their 6 tests failed, as they should.

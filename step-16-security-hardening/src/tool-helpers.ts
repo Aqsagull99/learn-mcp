@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HIDDEN_TEXT_MESSAGE, noHiddenText } from "./untrusted";
 
 /** A value in a result row. Numbers and text only, so the result stays plain JSON. */
 export const cell = z.union([z.string(), z.number(), z.null()]);
@@ -56,7 +57,16 @@ export function asText(rows: Row[], cap = 25): string {
 export const isoDate = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-03-31.")
-  .refine((value) => !Number.isNaN(Date.parse(value)), "Not a real date.");
+  // JavaScript reads 2026-02-30 as 2 March, so a real date is one that comes back the same.
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }, "Not a real date.")
+  .refine((value) => value >= "2000-01-01" && value <= "2100-12-31", "Use a date from 2000 to 2100.");
+
+/** Text to search for: trimmed, with a length range and nothing hidden in it. */
+export const searchText = (min: number, max: number, tooShort: string, tooLong: string) =>
+  z.string().trim().min(min, tooShort).max(max, tooLong).refine(noHiddenText, HIDDEN_TEXT_MESSAGE);
 
 /** The error for 'from' after 'to', shared by every tool with a date range. */
 export function dateRangeError(from?: string, to?: string) {

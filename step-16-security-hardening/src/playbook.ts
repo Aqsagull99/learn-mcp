@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { forTenant, type TenantContext } from "./tenant";
+import { HIDDEN_TEXT_MESSAGE, noHiddenText } from "./untrusted";
 
 /**
  * Each company's playbook (step 10): its monthly sales target, its product
@@ -21,7 +22,8 @@ const oneLine = (max: number, what: string) =>
     .min(1, `Give the ${what}.`)
     .max(max, `Keep the ${what} to ${max} characters or fewer.`)
     // Control characters, and the Unicode line and paragraph separators some renderers treat as line breaks.
-    .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]*$/, `Write the ${what} on one line, with no line breaks or control characters.`);
+    .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]*$/, `Write the ${what} on one line, with no line breaks or control characters.`)
+    .refine(noHiddenText, HIDDEN_TEXT_MESSAGE);
 
 /** What an admin may set. All three at once: the playbook is replaced whole. */
 export const playbookInput = z

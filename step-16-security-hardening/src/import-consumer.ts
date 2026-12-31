@@ -173,7 +173,7 @@ async function handleImportMessage(db: D1Database, body: unknown, messageId: str
   const { importId } = message;
 
   // The company, person and tier from the envelope, with the person's membership and role read now.
-  const { ctx, authority } = await resolveBackgroundTenant(db, message.tenant);
+  const { ctx } = await resolveBackgroundTenant(db, message.tenant);
 
   // The import must exist in the envelope's company and have been started by
   // the envelope's user: a message naming another company's import finds nothing here.
@@ -185,18 +185,19 @@ async function handleImportMessage(db: D1Database, body: unknown, messageId: str
   }
   if (row.status !== "queued") return;
 
-  // Authority at run time: still a member, and still an admin, right before writing.
-  if (!authority.member || authority.role !== "admin") {
-    const reason = !authority.member
-      ? "Stopped: the person who started this import is no longer a member of the company. Rows not yet imported were not written."
-      : "Stopped: the person who started this import is no longer a company admin. Rows not yet imported were not written.";
-    await forTenant(ctx, (client) => client.query(REFUSE_SQL, [ctx.orgId, importId, reason]));
-    log("import_refused", { orgId: ctx.orgId, importId, member: authority.member });
-    return;
-  }
-
   for (const order of message.orders) {
-    const result = await importOrder(ctx, importId, order);
+    // Authority at run time: a message holds up to 50 orders, so the person's
+    // membership and role are read again right before each one is written.
+    const now = await resolveBackgroundTenant(db, message.tenant);
+    if (!now.authority.member || now.authority.role !== "admin") {
+      const reason = !now.authority.member
+        ? "Stopped: the person who started this import is no longer a member of the company. Rows not yet imported were not written."
+        : "Stopped: the person who started this import is no longer a company admin. Rows not yet imported were not written.";
+      await forTenant(now.ctx, (client) => client.query(REFUSE_SQL, [ctx.orgId, importId, reason]));
+      log("import_refused", { orgId: ctx.orgId, importId, member: now.authority.member });
+      return;
+    }
+    const result = await importOrder(now.ctx, importId, order);
     if (result === "refused") return;
   }
 }

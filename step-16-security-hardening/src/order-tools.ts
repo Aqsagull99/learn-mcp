@@ -7,7 +7,8 @@ import { emitOrderEvents, publishOutboxEvents } from "./event-outbox";
 import { IN_RANGE, QUESTIONS } from "./questions";
 import { forTenant, type TenantContext } from "./tenant";
 import { writeLimit } from "./rate-limit";
-import { dateRangeError, isoDate, READ_ONLY, type Row, safely, ToolInputError, toolError } from "./tool-helpers";
+import { dateRangeError, isoDate, READ_ONLY, type Row, safely, searchText, ToolInputError, toolError } from "./tool-helpers";
+import { HIDDEN_TEXT_MESSAGE, noHiddenText } from "./untrusted";
 import { widgetUri } from "./widgets";
 import { NEEDS, withScope } from "./scopes";
 import { confirm, confirmationToken } from "./confirm";
@@ -158,7 +159,8 @@ export const nameText = z
   .trim()
   .min(1, "Give a name.")
   .max(100, "Names are at most 100 characters.")
-  .transform((value) => value.replace(/\s+/g, " "));
+  .transform((value) => value.replace(/\s+/g, " "))
+  .refine(noHiddenText, HIDDEN_TEXT_MESSAGE);
 
 /** Limits shared by create_order and the draft order (src/draft-tools.ts, src/user-state.ts). */
 export const MAX_QUANTITY = 1000;
@@ -196,12 +198,20 @@ export const createOrderInput = z
 /** How many customers and products the order form lists. A small distributor has far fewer; the cap keeps the result small. */
 export const FORM_LIMIT = 200;
 
-/** The company's customers for the order form, by name. $1 company, $2 the cap plus one. */
+/**
+ * The company's customers for the order form, by name. The email comes along
+ * only where the name alone can't say which customer is meant: two share it, or
+ * create_order would tidy or refuse the name. $1 company, $2 the cap plus one.
+ */
 export const ORDER_FORM_CUSTOMERS_SQL = `
-  select name, email, city
+  select name,
+         case when count(*) over (partition by lower(name)) > 1 or length(name) > 100
+                or name <> btrim(regexp_replace(name, '\\s+', ' ', 'g'))
+              then email end as email,
+         city
   from customers
   where org_id = $1
-  order by lower(name), email
+  order by lower(name), customers.email
   limit $2`;
 
 /** The company's products for the order form, with today's list price. $1 company, $2 the cap plus one. */
@@ -390,8 +400,8 @@ export function registerOrderTools(server: McpServer, ctx: TenantContext): void 
         .object({
           from: isoDate.optional().describe("Only orders on or after this date, for example 2026-01-01."),
           to: isoDate.optional().describe("Only orders on or before this date, for example 2026-03-31."),
-          customer: z.string().trim().min(1).max(100).optional().describe("Part of a customer's name, for example 'khyber'."),
-          product: z.string().trim().min(1).max(100).optional().describe("Part of a product's name: orders that contain it."),
+          customer: searchText(1, 100, "Give part of a name.", "At most 100 characters.").optional().describe("Part of a customer's name, for example 'khyber'."),
+          product: searchText(1, 100, "Give part of a name.", "At most 100 characters.").optional().describe("Part of a product's name: orders that contain it."),
           limit: z.number().int().min(1).max(50).default(20).describe("Orders per page, 1 to 50. Defaults to 20."),
           cursor: z.string().max(200).optional().describe("The nextCursor from the previous page. Leave out for the first page."),
         })

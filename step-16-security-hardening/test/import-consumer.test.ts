@@ -50,13 +50,13 @@ async function startImport(company: Company, ...rows: string[]): Promise<{ impor
 }
 
 /** Runs the Worker's queue() handler on one batch and returns which messages were acknowledged or retried. */
-async function deliver(queue: string, bodies: unknown[], attempts = 1) {
+async function deliver(queue: string, bodies: unknown[], attempts = 1, environment = env) {
   const batch = createMessageBatch(
     queue,
     bodies.map((body, i) => ({ id: `msg-${i}-${crypto.randomUUID()}`, timestamp: new Date(), attempts, body })),
   );
   const ctx = createExecutionContext();
-  await worker.queue(batch as MessageBatch<never>, env);
+  await worker.queue(batch as MessageBatch<never>, environment);
   const result = await getQueueResult(batch, ctx);
   return { ids: batch.messages.map((m) => m.id), ...result };
 }
@@ -232,6 +232,49 @@ describe("authority at run time", () => {
     await deliver(IMPORT_QUEUE, [messages[1]]);
     expect(await countOrders(company)).toBe(afterFirst);
     expect((await importOf(company, importId)).refused_reason).toContain("no longer a company admin");
+  });
+});
+
+describe("authority inside one message", () => {
+  /** The same environment, but `change` runs just before the person's membership is read for the nth time. */
+  function changeBeforeRead(nth: number, change: () => Promise<unknown>): typeof env {
+    let reads = 0;
+    const db = new Proxy(env.DB, {
+      get(target, key) {
+        if (key !== "prepare") return Reflect.get(target, key).bind(target);
+        return (sql: string) => {
+          const statement = target.prepare(sql);
+          if (!sql.includes('from "member"')) return statement;
+          return {
+            bind: (...values: unknown[]) => ({
+              first: async () => {
+                if (++reads === nth) await change();
+                return statement.bind(...values).first();
+              },
+            }),
+          };
+        };
+      },
+    });
+    return { ...env, DB: db };
+  }
+
+  it.each([
+    ["removed", `delete from "member" where "userId" = ? and "organizationId" = ?`, "no longer a member of the company"],
+    ["demoted", `update "member" set "role" = 'member' where "userId" = ? and "organizationId" = ?`, "no longer a company admin"],
+  ])("writes the first order and stops before the second when the person is %s between them", async (what, sql, reason) => {
+    const company = await newCompany(`midrun-${what}`);
+    const { importId, messages } = await startImport(company, "M-1,2025-07-01,Shop A,Green Tea,1,", "M-2,2025-07-01,Shop A,Green Tea,1,", "M-3,2025-07-01,Shop A,Green Tea,1,");
+    expect(messages).toHaveLength(1);
+    const before = await countOrders(company);
+    // Read 1 finds the company, read 2 comes before the first order, read 3 before the second.
+    const changed = changeBeforeRead(3, () => env.DB.prepare(sql).bind(company.userId, company.orgId).run());
+    const result = await deliver(IMPORT_QUEUE, messages, 1, changed);
+    expect(result.explicitAcks).toEqual(result.ids);
+
+    expect(await countOrders(company)).toBe(before + 1);
+    expect((await ledger(company, importId)).map((r) => r.row_no)).toEqual([2]);
+    expect(await importOf(company, importId)).toEqual({ status: "refused", refused_reason: expect.stringContaining(reason) });
   });
 });
 

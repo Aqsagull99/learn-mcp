@@ -129,6 +129,9 @@ async function ensureVerified(ctx: TenantContext, target: { url: string; secret:
   await state.markWebhookVerified(owner, target.url);
 }
 
+/** The longest age or lifetime a client may ask for: a year, far above what is granted. */
+const MAX_AGE_MS = 366 * 24 * 60 * 60 * 1000;
+
 const listParams = z.object({ cursor: z.string().max(200).optional() }).strict();
 
 const pollParams = z
@@ -136,7 +139,7 @@ const pollParams = z
     name: z.string().min(1).max(100),
     arguments: z.record(z.string(), z.unknown()).optional(),
     cursor: z.string().max(200).nullable().optional(),
-    maxAgeMs: z.number().int().nonnegative().optional(),
+    maxAgeMs: z.number().int().nonnegative().max(MAX_AGE_MS).optional(),
     maxEvents: z.number().int().min(1).max(MAX_EVENTS).optional(),
   })
   .strict();
@@ -153,8 +156,8 @@ const subscribeParams = z
       })
       .strict(),
     cursor: z.string().max(200).nullable().optional(),
-    maxAgeMs: z.number().int().nonnegative().optional(),
-    ttlMs: z.number().int().nonnegative().nullable().optional(),
+    maxAgeMs: z.number().int().nonnegative().max(MAX_AGE_MS).optional(),
+    ttlMs: z.number().int().nonnegative().max(MAX_AGE_MS).nullable().optional(),
   })
   .strict();
 

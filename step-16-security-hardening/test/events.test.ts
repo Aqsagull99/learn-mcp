@@ -145,10 +145,17 @@ afterEach(() => vi.restoreAllMocks());
 describe("webhook URL checks", () => {
   it("accepts a public https URL and rejects local, private, plain-http and credential URLs", () => {
     expect(checkWebhookUrl("https://hooks.example.com/events").ok).toBe(true);
-    expect(checkWebhookUrl("https://93.184.216.34/hook").ok).toBe(true);
     for (const url of [
       "http://hooks.example.com/events",
       "https://localhost/hook",
+      // Every IP address, public or private, however it is written.
+      "https://93.184.216.34/hook",
+      "https://0x7f.1/hook",
+      "https://2130706433/hook",
+      "https://[2606:4700::1111]/hook",
+      "https://[::127.0.0.1]/hook",
+      "https://[::ffff:10.0.0.5]/hook",
+      "https://[2002:7f00:1::]/hook",
       "https://127.0.0.1/hook",
       "https://10.0.0.5/hook",
       "https://172.16.0.1/hook",
@@ -646,6 +653,27 @@ describe("webhook subscriptions and delivery", () => {
     expect(bodies.find((body) => body.eventId === bEventId)?.data.order_id).toBe(bOrder.structuredContent.order_id);
     expect(bodies.every((body) => body.eventId === aEventId || body.eventId === bEventId)).toBe(true);
   }, 120_000);
+
+  it("sends nothing to a member removed while the same event was being delivered to someone else", async () => {
+    const company = await newCompany("events-midrun");
+    const member = await joinMember(company.orgId, "events-midrun-member");
+    const { sent } = captureEvents();
+    const urls: Record<string, string> = { [company.userId]: "https://hooks.example.com/one", [member.userId]: "https://hooks.example.com/two" };
+    await subscribe(company.token, "order.created", urls[company.userId], secret());
+    await subscribe(member.token, "order.created", urls[member.userId], secret());
+    await callTool(company.token, "create_order", { customer: "Shop A", items: [{ product: "Cake", quantity: 1 }] });
+
+    // Members are served in the order of their ids. The first one's endpoint answers after the second was removed.
+    const [first, second] = [company.userId, member.userId].sort();
+    const fetched: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      fetched.push(String(input));
+      await env.DB.prepare(`delete from "member" where "userId" = ? and "organizationId" = ?`).bind(second, company.orgId).run();
+      return new Response(null, { status: 200 });
+    });
+    await deliver(EVENTS_QUEUE, [sent[0]]);
+    expect(fetched).toEqual([urls[first]]);
+  });
 
   it("ignores a duplicate delivery of the same event", async () => {
     const company = await newCompany("events-duplicate");

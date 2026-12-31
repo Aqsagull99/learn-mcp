@@ -122,6 +122,16 @@ export async function removeMember(ctx: TenantContext, adapter: AuthAdapter, ema
     { field: "userId", value: user.id },
     { field: "referenceId", value: ctx.orgId },
   ];
+  // The invitations they sent for this company stop working too (accepting one also checks the inviter again).
+  await adapter.updateMany({
+    model: "invitation",
+    where: [
+      { field: "organizationId", value: ctx.orgId },
+      { field: "inviterId", value: user.id },
+      { field: "status", value: "pending" },
+    ],
+    update: { status: "canceled" },
+  });
   for (const model of ["oauthRefreshToken", "oauthAccessToken", "oauthConsent"]) {
     await adapter.deleteMany({ model, where: theirs });
   }
@@ -161,6 +171,10 @@ export async function acceptInvitation(
       403,
     );
   }
+
+  // Authority at run time: the link may be a week old, so the person who sent it must still be an admin now.
+  const inviter = await memberIn(adapter, invitation.organizationId, invitation.inviterId);
+  if (!inviter?.role.split(",").some((role) => role.trim() === "admin")) throw notYours;
 
   const company = await adapter.findOne<{ id: string; name: string }>({
     model: "organization",

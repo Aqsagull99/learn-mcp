@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bindingOf } from "../src/confirm";
 import { seedSales } from "./fixture";
 import { asOwnerFor } from "./test-env";
-import { callOnce, companyOf, mcp, signToken, signUp } from "./oauth";
+import { callOnce, callTool, companyOf, mcp, signToken, signUp } from "./oauth";
 
 // Confirmations (step 16, risk 1 in SECURITY.md). Each refusal test changes one
 // thing and keeps the rest right, so it can only pass because of that one check.
@@ -196,14 +196,14 @@ describe("which tools ask", () => {
     };
     const destructive = result.tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name);
     const asking = result.tools.filter((t) => "confirmation_token" in (t.inputSchema.properties ?? {})).map((t) => t.name);
-    expect(asking.sort()).toEqual([...destructive, "approve_report", "bulk_import_orders", "create_order", "submit_draft"].sort());
+    expect(asking.sort()).toEqual([...destructive, "approve_report", "bulk_import_orders", "create_order", "invite_member", "submit_draft"].sort());
   });
 
   it("asks before each kind of change, naming what will be lost", async () => {
     const playbook = (target: number) => ({ monthly_sales_target: target, product_terms: "Payment in 30 days.", signoff_steps: ["Owner approves."] });
     const policy = (rule: string) => ({ document_id: "returns", text: `# Returns\n1. ${rule}` });
-    expect((await callOnce(admin, "update_company_playbook", playbook(1))).isError, "the first playbook replaces nothing").toBeFalsy();
-    expect((await callOnce(admin, "add_policy_document", policy("No returns."))).isError, "a new policy replaces nothing").toBeFalsy();
+    expect((await callTool(admin, "update_company_playbook", playbook(1))).isError).toBeFalsy();
+    expect((await callTool(admin, "add_policy_document", policy("No returns."))).isError).toBeFalsy();
     await callOnce(admin, "add_to_draft", { customer: "Shop A", items: [{ product: "Green Tea", quantity: 2 }] });
     const email = (await env.DB.prepare(`select "email" from "user" where "id" = ?`).bind(bilal).first<{ email: string }>())!.email;
 
@@ -214,6 +214,7 @@ describe("which tools ask", () => {
       ["submit_draft", {}, "record", "an order for Shop A"],
       ["create_order", { customer: "Shop A", items: [{ product: "Crisps", quantity: 3 }] }, "record", "Crisps x3 at"],
       ["remove_member", { email }, email, "confirm-bilal"],
+      ["invite_member", { email: "new@example.com", role: "admin" }, "new@example.com", "as an admin"],
       ["bulk_import_orders", { csv: "order_ref,order_date,customer,product,quantity,unit_price\nA-1,2026-03-01,Shop A,Green Tea,1," }, "import", "1 order(s)"],
     ] as const) {
       const { params } = (await formCall(admin, tool, args)).inputRequests.confirm;
