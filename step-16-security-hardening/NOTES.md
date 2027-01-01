@@ -3,7 +3,7 @@
 **Live MCP server:** `https://learn-mcp-step-16.aqsabravegirl3.workers.dev/mcp` (deployed 2026-12-31)
 
 Route: On my own
-Hours: in class ___ · at home ___ · total ___
+Hours: in class 12 · at home 7 · total 19
 
 ## This step's own resources
 
@@ -62,3 +62,16 @@ Nothing that the Worker uses is shared with step 15, so step 15 stays live while
    - **Deploy:** the first deploy created the Worker. A new Worker's secrets can't be set before it exists, so Claude generated both into a temporary file outside the repo, deployed with `npm run deploy -- --secrets-file <file>` and deleted the file. The values were never shown. Current version: `69a4d770-6ed7-4476-acdd-5045fae41742`.
    - **A problem only the live server showed:** Cloudflare's rate limiting binding passed locally, but let 200 quick requests through a limit of 120. The count moved to the `UserState` Durable Object, and the second deploy refuses the 121st request.
    - **Live checks:** `SECURITY.md` section 12. `npm run events:client` also passes against the live server. These left a few throwaway test companies in the step 16 databases.
+   - **By hand in Claude and ChatGPT (2027-01-01):** each client was signed in to its own company, filled with the demo sales (`npm run db:seed-mine`). Both list orders and make reports, and each is refused the other company's report by its real id. Screenshots are in this folder.
+
+## Practice questions
+
+Practice: 1 B, 2 C, 3 B, 4 C, 5 A, 6 D, 7 B, 8 A, 9 C, 10 D, 11 D, 12 C, 13 A, 14 D, 15 B
+
+Score: 15 of 15.
+
+## Reflection
+
+- **What I learned:** I learned how to secure an MCP server using token validation, scopes, user confirmations, input validation, prompt-injection protection, rate limits and audit logs.
+- **What was hard and how I got past it:** Understanding and implementing security checks across different parts of the server was challenging. I worked through the risks one by one, studied the code and used tests to check the protections.
+- **What I will learn next on my own:** I will learn more about MCP security, threat modelling, prompt injection and how to test security vulnerabilities independently.

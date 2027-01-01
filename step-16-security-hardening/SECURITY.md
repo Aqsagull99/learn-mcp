@@ -187,7 +187,7 @@ The model itself is not an attacker, but A6 can steer it. So the server must nev
 - **What was wrong:** the consent page showed the client's name, but not where the code would be sent.
 - **Fix:** `consentPage` in `src/pages.ts` now shows the address, the permissions asked for, and a warning when the address is a program on the user's own computer. The request is signed, so an edited page address is refused.
 - **Leftover:** anyone can still register a client, because some clients need it. The user must read the address.
-- **Test:** `test/scopes.test.ts` checks that the page has these parts. The real page still has to be looked at by hand.
+- **Test:** `test/scopes.test.ts` checks that the page has these parts. The real page was looked at by hand on 2027-01-01, connecting ChatGPT: it names `chatgpt.com` and lists the permissions (`consent-page.png`).
 
 ### 10. Someone registers a colleague's email first (Medium): procedure written, with a leftover
 
@@ -369,5 +369,16 @@ Run against the deployed Worker with throwaway accounts:
 | Another company polls events | Sees nothing |
 | Live log lines during these checks | One audit line per request; no token, cookie or email |
 | Many sign-ups from one address | 429 |
+
+By hand in the real clients (2027-01-01), with Claude and ChatGPT signed in to two different companies:
+
+| Check | Result |
+| --- | --- |
+| List orders | Works in both (`claude-orders.png`, `chatgpt-orders.png`) |
+| ChatGPT asks for the report Claude's company made, by its real id | Refused: "No report ... that you can see" (`chatgpt.png`) |
+| Claude asks for the report ChatGPT's company made, by its real id | Refused (`claude.png`) |
+| `invite_member` for a new admin, in Claude | Nothing sent: it says what the invitation allows and asks the person to type the email within 5 minutes (`claude-confirm.png`) |
+
+The same ids open normally in the company that made them (`claude-report.png`, `chatgpt-report.png`).
 
 Not checked live: webhook delivery to a real endpoint, and the rotation steps in section 10.
