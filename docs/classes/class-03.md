@@ -48,7 +48,7 @@ The times are a plan, not a rule: if a block runs over, finish its checks and mo
 
 Today: instructions 1 to 7, in this order. The [step itself](../../step-04-auth/README.md) has the reading, the full submission checklist and everything for home.
 
-> 🧭 **Work with the [Panaversity AI Method](../panaversity-ai-method.md).** Read Stockroom's ask and the submission checklist first, paste the prompts below as your brief, then improve, check and commit with the [end-of-step prompt](../panaversity-ai-method.md#a-prompt-for-the-end-of-each-step).
+> 🧭 **Work with the [Panaversity AI Method](../panaversity-ai-method.md).** Read Stockroom's ask and the submission checklist first, go through the prompts below with your agent, one at a time (they are your brief: it explains each one and runs it with you, or you paste it yourself), then improve, check and commit with the [end-of-step prompt](../panaversity-ai-method.md#a-prompt-for-the-end-of-each-step).
 
 > 🏬 **Stockroom's ask:** Stockroom sells to companies, not individuals. Each customer company's staff must sign in and see only their own notes, admins need more rights than members, and Stockroom's bigger prospects already ask whether their staff can sign in with their company accounts (SSO).
 
@@ -98,6 +98,8 @@ List the cf workers secrets update commands for the needed secrets, which I run 
 
 > 💡 **Tip: test ChatGPT's sign-in on the deployed server.** ChatGPT identifies itself with a Client ID Metadata Document at `https://chatgpt.com/oauth/client.json`, which your auth server fetches. From `npm run dev` that fetch can get a bot-check page (HTTP 403) instead of the document, while the deployed Worker gets it fine. So you can try Claude locally, but test ChatGPT against your deployed `/mcp` URL.
 
+> 💡 **Tip: local testing after sign-in is on.** The MCP Inspector may now stop with an error about Dynamic Client Registration, and the tunnel link changes on every restart. **[Test Locally Once Sign-In Is On](../local-testing-with-sign-in.md)** explains why and gives the routes that work, starting with Claude Code against `http://localhost` with no tunnel.
+
 ### 🧠 AI-free challenge (20 minutes, every AI app closed)
 
 On paper, trace one tool call on your own server: from the request's token, through the user and company, to the KV key it reads.
@@ -125,7 +127,9 @@ Plan about 3 to 5 hours, plus defence 1. Short of time? See [what to cut first](
 
 **1. Finish the work.** Step 04: signing in from ChatGPT (the rest of instruction 7), the security review (instruction 8), the optional single sign-on (instruction 9), a second AI's review, **the defence**, screenshots, tag `step-04-done` and push.
 
-**2. Practice questions,** in the **chat tab** of Claude Desktop with the practice-questions skill. Each is shown one at a time; answer it on your own first, then Claude tells you if you were right, explains why, and answers your questions. At the end it gives you each step's `Practice:` line for its `NOTES.md`, which step 22's scorer reads.
+**2. Practice questions,** on its own page: [step 4](https://panaversity.github.io/learn-mcp/practice/step-04.html). Answer each one on your own first, then read the answer and the reasons. At the end, copy the `Practice:` line into the step's `NOTES.md`.
+
+Or answer them in the **chat tab** of Claude Desktop with the practice-questions skill, when you want to ask about an answer. Each is shown one at a time; answer it on your own first, then Claude tells you if you were right, explains why, and answers your questions. At the end it gives you each step's `Practice:` line for its `NOTES.md`, which step 22's scorer reads.
 
 ```text
 Practice questions for class 3.
