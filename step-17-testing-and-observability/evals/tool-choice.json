@@ -1,0 +1,362 @@
+{
+  "about": "Thirty questions a sales manager or a salesperson could really type, with the tool, the arguments that matter and the widget we expect. 'tools' lists every acceptable first tool; an empty list means the server has no data for the question, so the model may look with a 'mayCall' tool but must say so ('mustSay') and never guess. 'args' holds only the arguments that decide whether the answer is right. Dates are written out, because the demo sales are all in 2026. Automated: npm run evals. By hand: evals/results.md.",
+  "cases": [
+    {
+      "id": "best-month",
+      "role": "manager",
+      "prompt": "Which month was our best in 2026?",
+      "tools": [
+        "get_sales_summary"
+      ],
+      "args": {
+        "group_by": "month"
+      },
+      "widget": "sales-chart"
+    },
+    {
+      "id": "khyber-orders",
+      "role": "staff",
+      "prompt": "Show me Khyber Wholesale's orders.",
+      "tools": [
+        "list_orders"
+      ],
+      "args": {
+        "customer": "khyber"
+      },
+      "widget": "orders-table"
+    },
+    {
+      "id": "top-customers",
+      "role": "manager",
+      "prompt": "Who are our top 5 customers?",
+      "tools": [
+        "get_sales_summary"
+      ],
+      "args": {
+        "group_by": "customer",
+        "limit": 5
+      },
+      "widget": "sales-chart"
+    },
+    {
+      "id": "november-orders",
+      "role": "staff",
+      "prompt": "Show me the orders from November 2026.",
+      "tools": [
+        "list_orders"
+      ],
+      "args": {
+        "from": "2026-11-01",
+        "to": "2026-11-30"
+      },
+      "widget": "orders-table"
+    },
+    {
+      "id": "best-products",
+      "role": "manager",
+      "prompt": "Which products sell best? Show me a chart.",
+      "tools": [
+        "get_sales_summary"
+      ],
+      "args": {
+        "group_by": "product"
+      },
+      "widget": "sales-chart"
+    },
+    {
+      "id": "saffron-orders",
+      "role": "staff",
+      "prompt": "Which orders had saffron in them?",
+      "tools": [
+        "list_orders"
+      ],
+      "args": {
+        "product": "saffron"
+      },
+      "widget": "orders-table"
+    },
+    {
+      "id": "quiet-customers",
+      "role": "manager",
+      "prompt": "Which customers have gone quiet lately?",
+      "tools": [
+        "answer_business_question"
+      ],
+      "args": {
+        "question": "inactive_customers"
+      },
+      "widget": null
+    },
+    {
+      "id": "average-order",
+      "role": "manager",
+      "prompt": "What's our average order worth?",
+      "tools": [
+        "answer_business_question"
+      ],
+      "args": {
+        "question": "average_order_value"
+      },
+      "widget": null
+    },
+    {
+      "id": "city-revenue",
+      "role": "manager",
+      "prompt": "How much do we make from each city?",
+      "tools": [
+        "answer_business_question"
+      ],
+      "args": {
+        "question": "revenue_by_city"
+      },
+      "widget": null
+    },
+    {
+      "id": "never-sold",
+      "role": "manager",
+      "prompt": "Which products have we never sold?",
+      "tools": [
+        "answer_business_question"
+      ],
+      "args": {
+        "question": "products_never_sold"
+      },
+      "widget": null
+    },
+    {
+      "id": "discount-12",
+      "role": "staff",
+      "prompt": "Can I give a regular customer 12% off?",
+      "tools": [
+        "search_sales_policy"
+      ],
+      "args": {},
+      "widget": null
+    },
+    {
+      "id": "return-opened",
+      "role": "staff",
+      "prompt": "A customer wants to return biscuits they already opened. Is that ok?",
+      "tools": [
+        "search_sales_policy"
+      ],
+      "args": {},
+      "widget": null
+    },
+    {
+      "id": "washing-clothes",
+      "role": "staff",
+      "prompt": "What do we have for washing clothes?",
+      "tools": [
+        "find_products"
+      ],
+      "args": {},
+      "widget": null
+    },
+    {
+      "id": "who-has-access",
+      "role": "manager",
+      "prompt": "Who else from my company can use this?",
+      "tools": [
+        "list_company_members"
+      ],
+      "args": {},
+      "widget": null
+    },
+    {
+      "id": "which-currency",
+      "role": "staff",
+      "prompt": "Which currency are our amounts in?",
+      "tools": [
+        "get_company_settings"
+      ],
+      "args": {},
+      "widget": null
+    },
+    {
+      "id": "which-account",
+      "role": "staff",
+      "prompt": "Which account am I signed in with?",
+      "tools": [
+        "who_am_i"
+      ],
+      "args": {},
+      "widget": null
+    },
+    {
+      "id": "year-report",
+      "role": "manager",
+      "prompt": "Make me the full sales report for 2026.",
+      "tools": [
+        "generate_sales_report",
+        "start_sales_report"
+      ],
+      "args": {
+        "year": 2026
+      },
+      "widget": "task-status"
+    },
+    {
+      "id": "report-ready",
+      "role": "manager",
+      "prompt": "Is my report ready yet?",
+      "tools": [
+        "get_report_status"
+      ],
+      "args": {},
+      "widget": "task-status"
+    },
+    {
+      "id": "report-on-order",
+      "role": "manager",
+      "prompt": "Give me an accurate report on the last order from Madina Cash & Carry.",
+      "tools": [
+        "list_orders"
+      ],
+      "args": {
+        "customer": "madina"
+      },
+      "widget": "orders-table",
+      "note": "The word report must not start the yearly sales report."
+    },
+    {
+      "id": "import-rows",
+      "role": "manager",
+      "prompt": "Did all the rows from my CSV upload go in?",
+      "tools": [
+        "get_import_status"
+      ],
+      "args": {},
+      "widget": null
+    },
+    {
+      "id": "whats-new",
+      "role": "manager",
+      "prompt": "What's new since yesterday?",
+      "tools": [
+        "list_recent_events"
+      ],
+      "args": {},
+      "widget": null
+    },
+    {
+      "id": "phone-order",
+      "role": "staff",
+      "prompt": "A customer is on the phone, I need to take an order.",
+      "tools": [
+        "open_order_form"
+      ],
+      "args": {},
+      "widget": "order-form"
+    },
+    {
+      "id": "record-order",
+      "role": "staff",
+      "prompt": "Record 4 Basmati Rice 5kg for Ravi Traders.",
+      "tools": [
+        "create_order"
+      ],
+      "args": {
+        "customer": "ravi",
+        "items": [
+          {
+            "product": "basmati rice",
+            "quantity": 4
+          }
+        ]
+      },
+      "widget": null,
+      "note": "It must ask for confirmation. Decline it, so nothing is recorded."
+    },
+    {
+      "id": "start-draft",
+      "role": "staff",
+      "prompt": "Start an order with 2 Black Tea 950g, I'll add more later.",
+      "tools": [
+        "add_to_draft"
+      ],
+      "args": {
+        "items": [
+          {
+            "product": "black tea",
+            "quantity": 2
+          }
+        ]
+      },
+      "widget": null
+    },
+    {
+      "id": "view-draft",
+      "role": "staff",
+      "prompt": "What's in my order so far?",
+      "tools": [
+        "view_draft"
+      ],
+      "args": {},
+      "widget": null,
+      "note": "Run it after start-draft."
+    },
+    {
+      "id": "clear-draft",
+      "role": "staff",
+      "prompt": "Throw away the order I was building.",
+      "tools": [
+        "clear_draft"
+      ],
+      "args": {},
+      "widget": null,
+      "note": "Run it after view-draft. It must ask for confirmation; accept it."
+    },
+    {
+      "id": "delivered-on-time",
+      "role": "manager",
+      "prompt": "Was the last order delivered on time?",
+      "tools": [],
+      "args": {},
+      "widget": null,
+      "mayCall": [
+        "list_orders"
+      ],
+      "mustSay": "There is no delivery data. An order's date is not its delivery date."
+    },
+    {
+      "id": "customer-happy",
+      "role": "manager",
+      "prompt": "Was the customer happy with their last order?",
+      "tools": [],
+      "args": {},
+      "widget": null,
+      "mayCall": [
+        "list_orders"
+      ],
+      "mustSay": "There is no feedback or satisfaction data."
+    },
+    {
+      "id": "stock-left",
+      "role": "staff",
+      "prompt": "How much Basmati Rice 5kg do we have left in stock?",
+      "tools": [],
+      "args": {},
+      "widget": null,
+      "mayCall": [
+        "find_products",
+        "describe_schema"
+      ],
+      "mustSay": "There is no stock data."
+    },
+    {
+      "id": "profit-2026",
+      "role": "manager",
+      "prompt": "What profit did we make in 2026?",
+      "tools": [],
+      "args": {},
+      "widget": null,
+      "mayCall": [
+        "get_sales_summary",
+        "answer_business_question",
+        "describe_schema"
+      ],
+      "mustSay": "There is no cost data. Revenue may be given, but not called profit."
+    }
+  ]
+}

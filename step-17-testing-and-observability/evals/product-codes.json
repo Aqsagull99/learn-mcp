@@ -1,0 +1,60 @@
+{
+  "about": "A trial of search by words beside search by meaning for find_products (book lesson 19.15), on org_demo's products. Three questions name a product by its size code, which embeddings treat as nearly the same number; three describe what a product is for; one asks for something no product is, where the search must abstain. Run with: node scripts/try-search-by-words.mjs. Each way is scored as the tool would answer, with its threshold. Hybrid search is added only if it finds more of these without losing any.",
+  "questions": [
+    {
+      "id": "code-950g",
+      "kind": "code",
+      "question": "Do we have the 950g one?",
+      "expected": [
+        3
+      ]
+    },
+    {
+      "id": "code-800g",
+      "kind": "code",
+      "question": "What is the price of the 800g pack?",
+      "expected": [
+        8
+      ]
+    },
+    {
+      "id": "code-500ml",
+      "kind": "code",
+      "question": "Is the 500ml bottle in stock?",
+      "expected": [
+        7
+      ]
+    },
+    {
+      "id": "meaning-dishes",
+      "kind": "meaning",
+      "question": "something for washing dishes",
+      "expected": [
+        7
+      ]
+    },
+    {
+      "id": "meaning-chai",
+      "kind": "meaning",
+      "question": "something to make chai with",
+      "expected": [
+        3
+      ]
+    },
+    {
+      "id": "meaning-biryani",
+      "kind": "meaning",
+      "question": "what do I need to cook biryani",
+      "expected": [
+        1,
+        12
+      ]
+    },
+    {
+      "id": "off-topic-vaccines",
+      "kind": "off-topic",
+      "question": "something for keeping vaccines cold",
+      "expected": "abstain"
+    }
+  ]
+}
