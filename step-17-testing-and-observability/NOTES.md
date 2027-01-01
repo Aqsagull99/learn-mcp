@@ -1,6 +1,6 @@
 # Step 17 notes: Testing, evals and observability
 
-**Live MCP server:** `https://learn-mcp-step-17.aqsabravegirl3.workers.dev/mcp` (not deployed yet)
+**Live MCP server:** `https://learn-mcp-step-17.aqsabravegirl3.workers.dev/mcp` (deployed 2027-01-01)
 
 Route: On my own
 Hours: in class ___ · at home ___ · total ___
@@ -30,7 +30,7 @@ Nothing that the Worker uses is shared with step 16, so step 16 stays live while
    - **`compatibilityDate`** stays 2026-12-21: the installed `workerd` refused 2027-01-01.
    - **Checks:** `npm run typecheck` passes. All 504 tests in 38 files pass, run in 6 parts. The run was stopped once for low memory, and one part first failed with a database login timeout before any test ran; it passed when rerun. `npm run deploy -- --dry-run` lists only step 17 resources. Not deployed yet.
 
-2. **Planned the testing (2027-01-01).** The server has 28 tools, 4 widgets and no prompts.
+2. **Planned the testing (2027-01-01).** The server has 29 tools, 4 widgets and no prompts.
 
    | Kind | What only it catches |
    | --- | --- |
@@ -51,3 +51,25 @@ Nothing that the Worker uses is shared with step 16, so step 16 stays live while
    - **Four questions have no answer in our data** (delivery, customer satisfaction, stock, profit). The app must say so and never guess.
    - **Checks:** `test/evals.test.ts` (5 tests) passes: every expected tool, argument and widget exists, and the grader fails wrong answers.
    - **Overlap:** `start_sales_report` and `generate_sales_report` build the same report. I keep both for now, and decide again with the results.
+
+5. **First deploy (2027-01-01).** Both secrets were generated into a temporary file outside the repo, uploaded with `npm run deploy -- --secrets-file <file>`, and the file deleted; the values were never shown. Version `7caf4d0c-cfb7-4826-abde-f861ead01be6`.
+   - **Live checks:** `/mcp` answers 401 without a token, the sign-in page opens, and `npm run evals -- --check` finds 29 tools and every tool the questions expect. The check leaves one empty throwaway company on the server.
+   - **Connecting Claude:** the first try failed because I left `/mcp` off the address. Workers Logs showed Claude's requests arriving at `/` and none at `/mcp`. Claude and ChatGPT are now signed in to two separate companies, each with the demo sales and the shared policies.
+
+6. **Added observability (2027-01-01).**
+   - **Logs:** the audit line now has an `errorType`, and says `failed` when our server broke. Before, a broken database looked the same as a normal refusal (`refused`).
+   - **Traces:** on for every request, with query strings removed. Our own spans cover the tool call, the database connection and transaction, queue messages, and the Workflow's calls and steps (`src/trace.ts`).
+   - **`OBSERVABILITY.md`** says where to look first for seven kinds of trouble.
+   - **Checks:** `test/observability.test.ts` (6 tests) breaks the database, the queue and the Workflow on purpose, and checks that each is named and that no error text gets out. Not deployed yet.
+   - **Whole suite (2027-01-01):** 524 of 525 tests in 42 files passed, run in 6 parts. The failure was in `data-matrix.test.ts`. It failed again on the first rerun, in another tool, while the computer couldn't look up Neon's address, and then passed 12 of 12 with no connection error. The cause was the network, not the code.
+
+7. **Wrote down the architecture (2027-01-01).** I decided five rules, in `ARCHITECTURE.md`, and `npm run check:architecture` checks them (`scripts/check-architecture.sh`, 11 searches).
+   - **Broken on purpose, then undone:** I added a direct import of the database driver to `src/order-tools.ts`. The check failed (exit 1) and printed:
+
+     ```text
+     FAIL  Rule 1: only src/db.ts loads the database driver
+           src/order-tools.ts:4:import { Client as Driver } from "pg";
+     1 problem(s). Read ARCHITECTURE.md. Fix the code, or change the rule in a commit of its own.
+     ```
+   - **Also tried in a copy of the code:** 14 ways to break the rules, all caught. It fails too when a file it should check is missing.
+   - **What it can't see:** the meaning of the code. The cross-tenant tests cover that.

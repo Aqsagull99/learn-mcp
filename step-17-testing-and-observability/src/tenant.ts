@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import type { Client } from "pg";
 import { z } from "zod";
 import { withClient } from "./db";
+import { traced } from "./trace";
 
 /**
  * The tenant module: the one place that knows which company a request acts
@@ -192,7 +193,8 @@ export async function inTenantTransaction<T>(
   // Fail closed in our code too: no company, no query.
   if (!orgId) throw new Error("A tenant transaction needs a company.");
 
-  return withClient(connectionString, async (client) => {
+  const attributes = { "db.system.name": "postgresql", "app.org_id": orgId, "db.read_only": options.readOnly ?? false };
+  return traced("db.transaction", attributes, () => withClient(connectionString, async (client) => {
     await client.query(options.readOnly ? "begin read only" : "begin");
     try {
       await client.query("select set_config('app.tenant_id', $1, true)", [orgId]);
@@ -206,7 +208,7 @@ export async function inTenantTransaction<T>(
       });
       throw error;
     }
-  });
+  }));
 }
 
 // ---------------------------------------------------------------------------

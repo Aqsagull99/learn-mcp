@@ -1,4 +1,4 @@
-import { errorCode, log } from "./log";
+import { log, serverFault } from "./log";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
@@ -8,6 +8,7 @@ import { writeLimit } from "./rate-limit";
 import { envelopeOf, forTenant, type TenantContext } from "./tenant";
 import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
 import { NEEDS } from "./scopes";
+import { traced } from "./trace";
 import { confirm, confirmationToken } from "./confirm";
 
 /** How many rejected rows the reply lists; the rest are counted (get_import_status has them all). */
@@ -43,9 +44,11 @@ const bulkImportOutput = z.object({
 
 /** Sends every message, in groups that fit one sendBatch call. */
 async function sendAll(messages: ImportMessage[]): Promise<void> {
-  for (const group of sendGroups(messages)) {
-    await env.ORDER_IMPORTS.sendBatch(group.map((body) => ({ body, contentType: "json" as const })));
-  }
+  await traced("queue.send", { "messaging.destination.name": "order-imports", "messaging.batch.message_count": messages.length }, async () => {
+    for (const group of sendGroups(messages)) {
+      await env.ORDER_IMPORTS.sendBatch(group.map((body) => ({ body, contentType: "json" as const })));
+    }
+  });
 }
 
 export function registerImportTools(server: McpServer, ctx: TenantContext): void {
@@ -130,7 +133,7 @@ export function registerImportTools(server: McpServer, ctx: TenantContext): void
         try {
           await sendAll(messages);
         } catch (error) {
-          log("import_queue_error", { orgId, importId, code: errorCode(error) }, "error");
+          log("import_queue_error", { orgId, importId, code: serverFault(error) }, "error");
           // Stop the import, so any message that did get through writes nothing.
           await safely(() =>
             forTenant(ctx, (client) =>

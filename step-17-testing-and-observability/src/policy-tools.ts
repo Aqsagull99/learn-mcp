@@ -1,4 +1,4 @@
-import { errorCode, log } from "./log";
+import { log, serverFault } from "./log";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { DOCUMENT_ID, fuseProducts, LIMITS, splitDocument, toVectorLiteral } from "../scripts/retrieval-lib.mjs";
@@ -54,7 +54,7 @@ async function embedOne(text: string) {
     const { model, vectors } = await embed([text]);
     return { ok: true as const, model, vector: toVectorLiteral(vectors[0]) };
   } catch (error) {
-    log("embedding_error", { code: errorCode(error) }, "error");
+    log("embedding_error", { code: serverFault(error) }, "error");
     return { ok: false as const, error: toolError("The search service didn't answer just now. Try again in a moment.") };
   }
 }
@@ -316,7 +316,7 @@ export function registerPolicyTools(server: McpServer, ctx: TenantContext): void
       try {
         embedded = await embed(document.passages.map((p) => p.content));
       } catch (error) {
-        log("embedding_error", { code: errorCode(error) }, "error");
+        log("embedding_error", { code: serverFault(error) }, "error");
         return toolError("The search service didn't answer just now, so nothing was stored. Try again in a moment.");
       }
 

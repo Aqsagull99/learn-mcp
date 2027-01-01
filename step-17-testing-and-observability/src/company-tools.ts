@@ -1,4 +1,4 @@
-import { log } from "./log";
+import { log, serverFault } from "./log";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AuthAdapter, inviteMember, memberToRemove, removeMember } from "./members";
@@ -34,8 +34,7 @@ async function guarded<T>(ctx: TenantContext, tool: string, work: () => Promise<
     return { ok: true as const, value: await work() };
   } catch (error) {
     if (error instanceof ToolInputError) return { ok: false as const, error: toolError(error.message) };
-    const code = (error as Error & { code?: string }).code ?? "unknown";
-    log("company_tool_error", { tool, code, orgId: ctx.orgId, requestId: ctx.requestId }, "error");
+    log("company_tool_error", { tool, code: serverFault(error), orgId: ctx.orgId, requestId: ctx.requestId }, "error");
     return { ok: false as const, error: toolError("That didn't work on the server just now. Try again in a moment.") };
   }
 }

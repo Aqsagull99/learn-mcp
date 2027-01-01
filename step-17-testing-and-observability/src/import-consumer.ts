@@ -1,5 +1,6 @@
 import { audit } from "./audit";
 import { log } from "./log";
+import { traced } from "./trace";
 import type { Client } from "pg";
 import { type ImportMessage, importMessageSchema, type ImportOrder } from "./import-shapes";
 import { FIND_CUSTOMER_SQL, FIND_PRODUCTS_SQL, INSERT_ORDER_SQL } from "./order-tools";
@@ -245,7 +246,7 @@ export async function consumeQueue(batch: MessageBatch<unknown>, env: Env): Prom
   for (const message of batch.messages) {
     let outcome: Outcome = "ack";
     try {
-      await handle(env.DB, message.body, message.id);
+      await traced("queue.process", { "messaging.destination.name": batch.queue, "messaging.message.id": message.id, "app.attempts": message.attempts }, () => handle(env.DB, message.body, message.id));
     } catch (error) {
       outcome = "retry";
       const e = error as Error & { code?: string };

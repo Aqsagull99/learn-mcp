@@ -17,7 +17,14 @@ export default defineConfig({
     // Dates from 2026-08-04 turn Node.js compatibility on by default, so there
     // is no nodejs_compat flag.
     compatibilityDate: "2026-12-21",
-    observability: { enabled: true },
+    // Logs say what happened, traces say where the time went (OBSERVABILITY.md).
+    // Every request is kept, because this server is small; lower headSamplingRate
+    // when it isn't. Query strings are removed, because sign-in links carry codes.
+    observability: {
+      redactQueryString: true,
+      logs: { enabled: true, headSamplingRate: 1 },
+      traces: { enabled: true, headSamplingRate: 1 },
+    },
     // UserState (src/user-state.ts): one Durable Object per signed-in person, with
     // SQLite storage. Declaring the export creates the namespace on deploy. The
     // Worker reaches its own class through `exports.UserState` from

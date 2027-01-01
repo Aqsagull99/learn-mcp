@@ -7,6 +7,8 @@
  * because databases and libraries quote values in their messages.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 type Level = "log" | "warn" | "error";
 
 /** A second lock, in case a value with a secret or an email in it is ever passed by mistake. */
@@ -32,4 +34,24 @@ export function errorCode(error: unknown): string {
   const { code, name } = (error ?? {}) as { code?: unknown; name?: unknown };
   const plain = (value: unknown) => /^\w{1,60}$/.test(String(value ?? ""));
   return plain(code) ? String(code) : plain(name) ? String(name) : "unknown";
+}
+
+/** One request's own notes. AsyncLocalStorage keeps two requests at the same time apart. */
+const request = new AsyncLocalStorage<{ errorType?: string }>();
+
+/** Runs one request so that its audit line can say which server error, if any, was behind its answer. */
+export const withErrorType = <T>(work: (errorType: () => string | undefined) => Promise<T>): Promise<T> => {
+  const notes: { errorType?: string } = {};
+  return request.run(notes, () => work(() => notes.errorType));
+};
+
+/**
+ * The code of an error that is our fault, not the caller's: the database, the
+ * queue or the AI service failed. Also noted for this request's audit line.
+ */
+export function serverFault(error: unknown): string {
+  const code = errorCode(error);
+  const notes = request.getStore();
+  if (notes) notes.errorType = code;
+  return code;
 }

@@ -20,6 +20,7 @@
     "db:connector-password": "node scripts/connector-password.mjs",
     "embed": "node scripts/embed.mjs",
     "eval:retrieval": "node scripts/eval-retrieval.mjs",
+    "check:architecture": "bash scripts/check-architecture.sh",
     "evals": "node scripts/evals.mjs",
     "tasks:client": "node scripts/tasks-client.mjs",
     "events:client": "node scripts/events-client.mjs"

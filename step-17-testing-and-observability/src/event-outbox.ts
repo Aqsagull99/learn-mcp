@@ -9,6 +9,7 @@ import {
   ORDER_CREATED_EVENT,
   SALES_THRESHOLD_REACHED_EVENT,
 } from "./event-shapes";
+import { traced } from "./trace";
 import { forTenant, resolveServiceTenant, tenantEnvelopeSchema, type TenantContext } from "./tenant";
 
 /**
@@ -214,7 +215,7 @@ export async function publishOutboxEvent(ctx: TenantContext, event: OutboxEvent)
     eventId: event.eventId,
   };
   try {
-    await env.EVENTS.send(message);
+    await traced("queue.send", { "messaging.destination.name": "events", "messaging.batch.message_count": 1 }, () => env.EVENTS.send(message));
   } catch (error) {
     log("event_publish_failed", { orgId: event.orgId, eventId: event.eventId, code: errorCode(error) });
     return;

@@ -1,5 +1,6 @@
 import { audit } from "./audit";
 import { log } from "./log";
+import { traced } from "./trace";
 import {
   EVENTS_DEAD_LETTER_QUEUE,
   EVENTS_QUEUE,
@@ -208,7 +209,7 @@ export async function consumeEventQueue(batch: MessageBatch<unknown>, env: Env):
   if (batch.queue === EVENTS_DEAD_LETTER_QUEUE) {
     for (const message of batch.messages) {
       try {
-        await handleEventDeadLetter(message.body, message.id);
+        await traced("queue.process", { "messaging.destination.name": batch.queue, "messaging.message.id": message.id, "app.attempts": message.attempts }, async () => handleEventDeadLetter(message.body, message.id));
         message.ack();
       } catch (error) {
         log("event_dead_letter_retry", { messageId: message.id, attempts: message.attempts, name: (error as Error).name });
@@ -224,7 +225,7 @@ export async function consumeEventQueue(batch: MessageBatch<unknown>, env: Env):
   }
   for (const message of batch.messages) {
     try {
-      await handleEventMessage(env.DB, message.body, message.id);
+      await traced("queue.process", { "messaging.destination.name": batch.queue, "messaging.message.id": message.id, "app.attempts": message.attempts }, () => handleEventMessage(env.DB, message.body, message.id));
       message.ack();
     } catch (error) {
       log("event_message_retry", {

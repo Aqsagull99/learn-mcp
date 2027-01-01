@@ -1,4 +1,4 @@
-import { errorCode, log } from "./log";
+import { log, serverFault } from "./log";
 import { z } from "zod";
 import { HIDDEN_TEXT_MESSAGE, noHiddenText } from "./untrusted";
 
@@ -38,7 +38,7 @@ export async function safely<T>(work: () => Promise<T>) {
     // the error code and which constraint or table. The model gets a short,
     // fixed message with nothing from the database in it.
     const pgError = error as Error & { code?: string; constraint?: string; table?: string };
-    log("sales_tool_error", { code: errorCode(error), constraint: pgError.constraint, table: pgError.table }, "error");
+    log("sales_tool_error", { code: serverFault(error), constraint: pgError.constraint, table: pgError.table }, "error");
     return { ok: false as const, error: toolError("The sales database didn't answer just now. Try again in a moment.") };
   }
 }

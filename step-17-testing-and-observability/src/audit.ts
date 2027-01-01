@@ -1,6 +1,7 @@
 import { CONFIRMATION_META } from "./order-shapes";
-import { log } from "./log";
+import { errorCode, log, withErrorType } from "./log";
 import type { TenantContext } from "./tenant";
+import { traced } from "./trace";
 
 /**
  * The audit log (step 16, risk 5 in SECURITY.md): who did what, for which
@@ -24,6 +25,8 @@ export interface AuditEntry {
   /** The connected app, from the verified token. */
   app?: string;
   ms?: number;
+  /** Only when the server failed: the error's code ("57P01") or class, never its text. */
+  errorType?: string;
   /** Ids, counts and host names only. */
   details?: Record<string, string | number>;
 }
@@ -75,17 +78,31 @@ export async function outcomeOf(response: Response): Promise<string> {
   return response.ok ? "ok" : `http_${response.status}`;
 }
 
-/** Runs one MCP request and writes its audit line, however it ends. */
+/**
+ * Runs one MCP request in a span and writes its audit line, however it ends.
+ * "refused" is normal work (a wrong date, an unknown customer); "failed" means
+ * that our server broke, so only "failed" and "crashed" should wake anybody.
+ */
 export async function audited(ctx: TenantContext, app: string, rpc: RpcRequest, run: () => Promise<Response>): Promise<Response> {
   const started = Date.now();
-  const write = (result: string) =>
-    audit({ orgId: ctx.orgId, userId: ctx.userId, via: "mcp", action: rpc.tool ?? rpc.method, result, requestId: ctx.requestId, app, ms: Date.now() - started });
-  try {
-    const response = await run();
-    write(await outcomeOf(response));
-    return response;
-  } catch (error) {
-    write("crashed");
-    throw error;
-  }
+  const action = rpc.tool ?? rpc.method;
+  return withErrorType((errorType) =>
+    traced("mcp.request", { "mcp.action": action, "app.org_id": ctx.orgId, "app.request_id": ctx.requestId }, async (note) => {
+      const write = (result: string, type?: string) => {
+        audit({ orgId: ctx.orgId, userId: ctx.userId, via: "mcp", action, result, requestId: ctx.requestId, app, ms: Date.now() - started, ...(type ? { errorType: type } : {}) });
+        note({ "app.result": result, "error.type": type });
+      };
+      try {
+        const response = await run();
+        const outcome = await outcomeOf(response);
+        // An "ok" answer stays ok, even if something behind it failed and was worked around.
+        const type = outcome === "ok" ? undefined : errorType();
+        write(type ? "failed" : outcome, type);
+        return response;
+      } catch (error) {
+        write("crashed", errorCode(error));
+        throw error;
+      }
+    }),
+  );
 }

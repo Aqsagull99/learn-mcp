@@ -25,6 +25,7 @@ import {
   readStepName,
 } from "./report-shapes";
 import { forTenant, resolveBackgroundTenant } from "./tenant";
+import { traced } from "./trace";
 
 /**
  * generate_sales_report (step 13): builds one company's yearly sales report in
@@ -383,24 +384,30 @@ export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
     const params = parsed.data;
     const db = this.env.DB;
 
+    /** One try of a step, in a span of its own: a retry shows up as a second span with the same name. */
+    const inSpan =
+      <T>(name: string, work: () => Promise<T>) =>
+      () =>
+        traced("workflow.step", { "workflow.step": name, "app.report_id": params.reportId, "app.org_id": params.envelope.orgId }, work);
+
     /** Stops the report with a reason, in a step of its own. */
     const refuse = async (result: { reason: string; record: boolean }) => {
       log("report_refused", params, { recorded: result.record });
-      if (result.record) await step.do("mark refused", STEP_CONFIG, () => endReport(db, params, "refused", result.reason));
+      if (result.record) await step.do("mark refused", STEP_CONFIG, inSpan("mark refused", () => endReport(db, params, "refused", result.reason)));
       return { reportId: params.reportId, status: "refused" };
     };
 
     // Which step is running, for the failure reason. Rebuilt the same way on every replay.
     let current = "check starter";
     try {
-      const start = await step.do(current, STEP_CONFIG, () => checkStarter(db, params));
+      const start = await step.do(current, STEP_CONFIG, inSpan(current, () => checkStarter(db, params)));
       if (!start.ok) return await refuse(start);
 
       const range = rangeOf(params);
       // More than a year of orders, not yet confirmed (step 14): ask the starter first, and read nothing until they answer.
       if (range.months > CONFIRM_ABOVE_MONTHS && params.confirmed !== true) {
         current = "ask for confirmation";
-        const asked = await step.do(current, STEP_CONFIG, () => askForConfirmation(db, params));
+        const asked = await step.do(current, STEP_CONFIG, inSpan(current, () => askForConfirmation(db, params)));
         if (!asked.waiting) return { reportId: params.reportId, status: "cancelled" };
         log("report_awaiting_input", params, { months: range.months });
 
@@ -411,18 +418,18 @@ export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
           answerEvent = await step.waitForEvent<Confirmation>(current, { type: CONFIRM_EVENT, timeout: CONFIRM_TIMEOUT });
         } catch {
           log("report_unanswered", params);
-          const ended = await step.do("mark unanswered", STEP_CONFIG, () => unanswered(db, params));
+          const ended = await step.do("mark unanswered", STEP_CONFIG, inSpan("mark unanswered", () => unanswered(db, params)));
           return { reportId: params.reportId, status: ended.status };
         }
 
         // Only tasks/update sends this event, but the payload is still checked before it is trusted.
         const answer = confirmationSchema.safeParse(answerEvent.payload);
         if (!answer.success) {
-          await step.do("mark cancelled", STEP_CONFIG, () => endReport(db, params, "cancelled", WRONG_ANSWERER));
+          await step.do("mark cancelled", STEP_CONFIG, inSpan("mark cancelled", () => endReport(db, params, "cancelled", WRONG_ANSWERER)));
           return { reportId: params.reportId, status: "cancelled" };
         }
         current = "check confirmation";
-        const answered = await step.do(current, STEP_CONFIG, () => applyConfirmation(db, params, answer.data));
+        const answered = await step.do(current, STEP_CONFIG, inSpan(current, () => applyConfirmation(db, params, answer.data)));
         log("report_answered", params, { decision: answer.data.decision, next: answered.next });
         if (answered.next === "stop") return { reportId: params.reportId, status: answered.status };
       }
@@ -431,13 +438,13 @@ export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
       for (let index = 0; index < range.months; index++) {
         const at = monthAt(range.from, index);
         current = readStepName(at.year, at.month);
-        const read = await step.do(current, STEP_CONFIG, () => readMonth(db, params, index));
+        const read = await step.do(current, STEP_CONFIG, inSpan(current, () => readMonth(db, params, index)));
         if (!read.ok) return await refuse(read);
         months.push(read.totals);
       }
 
       current = "save report";
-      const saved = await step.do(current, STEP_CONFIG, () => saveReport(db, params, months));
+      const saved = await step.do(current, STEP_CONFIG, inSpan(current, () => saveReport(db, params, months)));
       if (!saved.ok) return await refuse(saved);
       log("report_saved", params, { status: saved.status });
       // Stopped meanwhile (or already decided by an earlier run): nothing to wait for.
@@ -454,9 +461,9 @@ export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
       } catch {
         // waitForEvent throws when the timeout passes with no event.
         log("report_expired", params);
-        await step.do("mark expired", STEP_CONFIG, () =>
+        await step.do("mark expired", STEP_CONFIG, inSpan("mark expired", () =>
           endReport(db, params, "expired", `No admin approved or rejected this report within ${DECISION_TIMEOUT_TEXT}. Start a new report if it is still needed.`),
-        );
+        ));
         return { reportId: params.reportId, status: "expired" };
       }
 
@@ -466,7 +473,7 @@ export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
 
       // The last, consequential step: authority is checked again inside it, right before the write.
       current = decision.data.decision === "approve" ? "publish" : "reject";
-      const decided = await step.do(current, STEP_CONFIG, () => decide(db, params, decision.data));
+      const decided = await step.do(current, STEP_CONFIG, inSpan(current, () => decide(db, params, decision.data)));
       if (!decided.ok) return await refuse(decided);
       log("report_decided", params, { status: decided.status });
       return { reportId: params.reportId, status: decided.status };
@@ -475,7 +482,7 @@ export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
       // so get_report_status can say what went wrong and what to do next.
       log("report_failed", params, { step: current, code: errorCode(error) });
       const reason = `The report couldn't be finished: the step "${current}" kept failing after 4 tries. Start a new report.`;
-      await step.do("mark failed", STEP_CONFIG, () => endReport(db, params, "failed", reason));
+      await step.do("mark failed", STEP_CONFIG, inSpan("mark failed", () => endReport(db, params, "failed", reason)));
       return { reportId: params.reportId, status: "failed" };
     }
   }

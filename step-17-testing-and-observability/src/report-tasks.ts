@@ -29,6 +29,7 @@ import {
 import { forTenant, type TenantContext } from "./tenant";
 import { safely } from "./tool-helpers";
 import { markResult } from "./untrusted";
+import { traced } from "./trace";
 import { widgetUri } from "./widgets";
 import { NEEDS, withScope } from "./scopes";
 
@@ -295,7 +296,9 @@ export function registerReportTasks(server: McpServer, ctx: TenantContext): void
     // module), never from anything the client typed. The run checks it again.
     const payload: Confirmation = { orgId: ctx.orgId, answeredBy: ctx.userId, decision, requestId: ctx.requestId };
     try {
-      await (await env.SALES_REPORTS.get(row.report_id)).sendEvent({ type: CONFIRM_EVENT, payload });
+      await traced("workflow.send_event", { "app.report_id": row.report_id, "workflow.event": CONFIRM_EVENT }, async () =>
+        (await env.SALES_REPORTS.get(row.report_id)).sendEvent({ type: CONFIRM_EVENT, payload }),
+      );
     } catch (error) {
       log("report_confirm_error", { orgId: ctx.orgId, reportId: row.report_id, code: errorCode(error) }, "error");
       throw new ProtocolError(ProtocolErrorCode.InternalError, "The answer couldn't be delivered: the report's background run isn't waiting any more. Check it with tasks/get.");
@@ -322,7 +325,7 @@ export function registerReportTasks(server: McpServer, ctx: TenantContext): void
     if (cancelled.value) {
       // Then the run itself, so it stops using resources. It may already have ended; the row is the answer either way.
       try {
-        await (await env.SALES_REPORTS.get(row.report_id)).terminate();
+        await traced("workflow.terminate", { "app.report_id": row.report_id }, async () => (await env.SALES_REPORTS.get(row.report_id)).terminate());
       } catch (error) {
         log("report_terminate_skipped", { orgId: ctx.orgId, reportId: row.report_id, code: errorCode(error) }, "warn");
       }

@@ -1,5 +1,6 @@
 import { errorCode, log } from "./log";
 import { Client } from "pg";
+import { traced } from "./trace";
 
 /**
  * The only file that talks to the Postgres driver. Only the tenant module
@@ -40,7 +41,8 @@ export async function withClient<T>(connectionString: string, work: (client: Cli
     log("db_connection_error", { code: errorCode(error) }, "error");
   });
 
-  await client.connect();
+  // Its own span, so a database that is waking up doesn't look like a slow query.
+  await traced("db.connect", { "db.system.name": "postgresql" }, () => client.connect());
   try {
     return await work(client);
   } finally {

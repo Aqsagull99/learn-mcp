@@ -1,4 +1,4 @@
-import { errorCode, log } from "./log";
+import { errorCode, log, serverFault } from "./log";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
@@ -26,6 +26,7 @@ export type { ReportStatus, StatusOutput };
 import { END_REPORT_SQL } from "./sales-report-workflow";
 import { envelopeOf, forTenant, type TenantContext } from "./tenant";
 import { adminsOnly, READ_ONLY, safely, toolError } from "./tool-helpers";
+import { traced } from "./trace";
 import { widgetUri } from "./widgets";
 import { NEEDS, withScope } from "./scopes";
 import { confirm, confirmationToken } from "./confirm";
@@ -131,7 +132,7 @@ export function currentStep(row: ReportRow): string | null {
  */
 export async function runProblem(reportId: string): Promise<string | null> {
   try {
-    const run = await (await env.SALES_REPORTS.get(reportId)).status();
+    const run = await traced("workflow.status", { "app.report_id": reportId }, async () => (await env.SALES_REPORTS.get(reportId)).status());
     if (run.status === "errored" || run.status === "terminated") {
       // Fixed words: the run's own error text can hold internal details.
       if (run.error) log("report_run_stopped", { reportId, code: errorCode(run.error) }, "warn");
@@ -343,9 +344,9 @@ export async function startReport(
   // person's role and the company's database from D1 itself, at run time.
   const params: ReportParams = { envelope: envelopeOf(ctx), reportId, year: range.year, from: range.from, months: range.months, confirmed };
   try {
-    await env.SALES_REPORTS.create({ id: reportId, params });
+    await traced("workflow.create", { "app.report_id": reportId }, () => env.SALES_REPORTS.create({ id: reportId, params }));
   } catch (error) {
-    log("report_start_error", { orgId, reportId, code: errorCode(error) }, "error");
+    log("report_start_error", { orgId, reportId, code: serverFault(error) }, "error");
     await safely(() =>
       forTenant(ctx, (client) =>
         client.query(END_REPORT_SQL, [orgId, reportId, "failed", "The background run couldn't be started. Start the report again in a minute."]),
@@ -486,8 +487,9 @@ export function registerReportTools(server: McpServer, ctx: TenantContext): void
 
       const payload: Decision = { decidedBy: ctx.userId, decision, requestId: ctx.requestId };
       try {
-        const run = await env.SALES_REPORTS.get(row.report_id);
-        await run.sendEvent({ type: DECISION_EVENT, payload });
+        await traced("workflow.send_event", { "app.report_id": row.report_id, "workflow.event": DECISION_EVENT }, async () =>
+          (await env.SALES_REPORTS.get(row.report_id)).sendEvent({ type: DECISION_EVENT, payload }),
+        );
       } catch (error) {
         log("report_decision_error", { orgId, reportId: row.report_id, code: errorCode(error) }, "error");
         return toolError(

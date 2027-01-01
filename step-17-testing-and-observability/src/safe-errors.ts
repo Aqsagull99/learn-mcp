@@ -1,5 +1,5 @@
 import { type McpServer, ProtocolError } from "@modelcontextprotocol/server";
-import { errorCode, log } from "./log";
+import { log, serverFault } from "./log";
 import type { TenantContext } from "./tenant";
 import { toolError } from "./tool-helpers";
 
@@ -16,7 +16,7 @@ export function hideUnexpectedErrors(server: McpServer, ctx: Pick<TenantContext,
   type Handler = (...args: unknown[]) => unknown;
   const message = `Something went wrong on the server, and the work may not have finished. Check before trying again. Reference: ${ctx.requestId}`;
   const report = (name: string, error: unknown) =>
-    log("unexpected_error", { name, code: errorCode(error), orgId: ctx.orgId, userId: ctx.userId, requestId: ctx.requestId }, "error");
+    log("unexpected_error", { name, code: serverFault(error), orgId: ctx.orgId, userId: ctx.userId, requestId: ctx.requestId }, "error");
 
   // Both SDK methods are overloaded generics; the wrappers pass everything but the handler through unchanged.
   const registerTool = server.registerTool.bind(server) as unknown as (name: string, config: object, handler: Handler) => unknown;
